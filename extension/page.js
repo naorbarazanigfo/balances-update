@@ -1,0 +1,169 @@
+"use strict";
+// Runs inside the bank's page, both while a report is being taught and while it is downloaded.
+// It describes the elements the user used, and finds them again. An element is used only when exactly one fits.
+globalThis.BankPage ??= (() => {
+  const tidy = text => String(text ?? "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
+  const MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
+
+  // "600-123456" fits "12-600-123456" and "600 / 123456", but not "1600-1234567"
+  function hasAccount(text, account) {
+    const parts = account.match(/\d+/g).map(part => part.replace(/^0+(?=\d)/, ""));
+    return new RegExp(`(?<!\\d)0*${parts.join("[^0-9]{0,3}0*")}(?!\\d)`).test(tidy(text));
+  }
+  // The ways to write a date. iso: yyyy-mm-dd
+  function written(iso) {
+    const [y, mm, dd] = iso.split("-"), d = String(+dd), m = String(+mm), yy = y.slice(2);
+    return { "dd/mm/yyyy": `${dd}/${mm}/${y}`, "dd.mm.yyyy": `${dd}.${mm}.${y}`, "dd-mm-yyyy": `${dd}-${mm}-${y}`, "yyyy-mm-dd": iso, "dd/mm/yy": `${dd}/${mm}/${yy}`,
+      "dd.mm.yy": `${dd}.${mm}.${yy}`, "d/m/yyyy": `${d}/${m}/${y}`, "d.m.yyyy": `${d}.${m}.${y}`, "d/m/yy": `${d}/${m}/${yy}`, "ddmmyyyy": dd + mm + y, "ddmmyy": dd + mm + yy };
+  }
+  // The parts of a date, for a page with a list of days, of months and of years
+  function parts(iso) {
+    const [y, mm, dd] = iso.split("-");
+    return { yyyy: y, mm, dd, month: MONTHS[+mm - 1], m: String(+mm), d: String(+dd) };
+  }
+  const formatOf = (text, iso) => Object.entries(written(iso)).find(([, value]) => value === tidy(text))?.[0];
+  function partOf(text, iso) {
+    const found = Object.entries(parts(iso)).filter(([, value]) => value === tidy(text)).map(([name]) => name);
+    const kinds = new Set(found.map(name => ({ mm: "m", month: "m", dd: "d" })[name] ?? name));
+    return kinds.size > 1 ? "unclear" : found[0];
+  }
+  const dateText = (iso, format) => written(iso)[format] ?? parts(iso)[format];
+
+  function* all(root = document) {
+    for (const el of root.querySelectorAll("*")) {
+      yield el;
+      if (el.shadowRoot) yield* all(el.shadowRoot);
+    }
+  }
+  const visible = el => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && el.getClientRects().length > 0;
+  const textOf = el => tidy(el.innerText ?? el.textContent);
+  const roleOf = el => el.getAttribute("role") ?? "";
+  // An id or a label with digits may be made anew in every visit, or belong to one account
+  const steady = value => (value && !/\d/.test(value) ? tidy(value) : undefined);
+
+  const up = el => el.parentElement ?? (el.getRootNode() instanceof ShadowRoot ? el.getRootNode().host : null);
+  const place = el => {
+    const same = el.parentElement ? [...el.parentElement.children].filter(other => other.tagName === el.tagName) : [];
+    return el.localName + (same.length > 1 ? `:${same.indexOf(el) + 1}` : "");
+  };
+  function path(el, top = null) {
+    const found = [];
+    for (let at = el; at && at !== top && at !== document.body; at = up(at)) {
+      if (at !== el && !top && steady(at.id)) { found.unshift("#" + at.id); break; }
+      found.unshift(place(at));
+    }
+    return found.join(">");
+  }
+  const shape = el => path(el).replace(/:\d+/g, "");
+
+  const KEYS = {
+    id: el => steady(el.id), name: el => steady(el.getAttribute("name")), aria: el => steady(el.getAttribute("aria-label")),
+    title: el => steady(el.getAttribute("title")), hint: el => steady(el.getAttribute("placeholder")),
+    // The text of a field, or of a button that opens a list, is a value that changes
+    text: el => (el.matches("input,select,textarea,[aria-haspopup],[aria-expanded],[role=combobox]") || textOf(el).length > 60 ? undefined : steady(textOf(el))),
+  };
+  function describe(el) {
+    const found = { tag: el.localName, role: roleOf(el), path: path(el) };
+    for (const [key, get] of Object.entries(KEYS)) { const value = get(el); if (value) found[key] = value; }
+    return found;
+  }
+
+  const ROW = "tr,li,[role=row],[role=option],[role=listitem],[role=menuitem]";
+  const innermost = list => list.filter(el => !list.some(other => other !== el && el.contains(other)));
+  function find(step, { account, date }) {
+    const seen = list => { const shown = list.filter(visible); return shown.length ? shown : list; };
+    if (step.pick) {
+      const fits = el => (step.pick === "account" ? hasAccount(textOf(el), account) : textOf(el) === dateText(date, step.format));
+      let found = [...all()].filter(el => el.localName === step.tag && roleOf(el) === step.role && visible(el) && fits(el));
+      found = innermost(found);
+      if (found.length > 1) found = found.filter(el => shape(el) === step.shape);
+      if (!step.inner || found.length !== 1) return found;
+      return [...all(found[0])].filter(el => path(el, found[0]) === step.inner);
+    }
+    const { at } = step, keys = Object.keys(KEYS).filter(key => at[key]);
+    let found = seen([...all()].filter(el => el.localName === at.tag && roleOf(el) === at.role && keys.every(key => KEYS[key](el) === at[key])));
+    if (found.length > 1 || !keys.length) found = found.filter(el => path(el) === at.path);
+    return found;
+  }
+
+  // What is really shown now: without the values that a list only offers
+  function shownText() {
+    const found = [];
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const el = walk.currentNode.parentElement;
+      if (walk.currentNode.data.trim() && !el.closest("select,script,style,noscript") && visible(el)) found.push(tidy(walk.currentNode.data));
+    }
+    for (const el of all()) {
+      if (el.matches("input:not([type=password]):not([type=hidden])") && visible(el)) found.push(el.value);
+      if (el.matches("select") && visible(el)) found.push(el.selectedOptions[0]?.text ?? "");
+    }
+    return found.join("\n");
+  }
+  function sees({ account, date }) {
+    const text = shownText();
+    const dates = Object.entries(written(date)).filter(([format]) => /[^a-z]/.test(format)).map(([, value]) => value);
+    const digits = value => value.replace(/[.]/g, "\\.");
+    return { account: hasAccount(text, account), date: dates.some(value => new RegExp(`(?<!\\d)${digits(value)}(?!\\d)`).test(text)) };
+  }
+
+  const pressable = "button,a,input,select,textarea,label,option,[role=button],[role=link],[role=tab],[role=option],[role=menuitem],[role=treeitem],[onclick]";
+  const target = el => el.closest(pressable) ?? el;
+
+  function act(step, { account, date }) {
+    const [el] = find(step, { account, date });
+    el.scrollIntoView({ block: "center" });
+    const send = (type, Kind = Event, more = {}) => el.dispatchEvent(new Kind(type, { bubbles: true, composed: true, cancelable: true, ...more }));
+    const value = step.value === "account" ? account : step.value === "date" ? dateText(date, step.format) : step.text;
+    if (step.do === "click") {
+      for (const type of ["pointerover", "pointerdown"]) send(type, PointerEvent, { pointerType: "mouse", isPrimary: true });
+      send("mouseover", MouseEvent); send("mousedown", MouseEvent);
+      el.focus?.({ preventScroll: true });
+      send("pointerup", PointerEvent, { pointerType: "mouse", isPrimary: true }); send("mouseup", MouseEvent);
+      el.click();
+    }
+    if (step.do === "type") {
+      el.focus();
+      const kind = el.localName === "textarea" ? HTMLTextAreaElement : HTMLInputElement;
+      Object.getOwnPropertyDescriptor(kind.prototype, "value").set.call(el, value);
+      send("input", InputEvent, { data: value, inputType: "insertText" }); send("change");
+      if (step.leave) el.blur();
+      return tidy(el.value) === value || (step.value === "account" && hasAccount(el.value, account));
+    }
+    if (step.do === "select") {
+      const found = [...el.options].filter(option => (step.value === "account" ? hasAccount(option.text, account) : tidy(option.text) === value));
+      if (found.length !== 1) return false;
+      el.value = found[0].value;
+      send("input"); send("change");
+    }
+    if (step.do === "enter") for (const type of ["keydown", "keypress", "keyup"]) send(type, KeyboardEvent, { key: "Enter", code: "Enter", keyCode: 13, which: 13 });
+    return true;
+  }
+
+  // The tables now on the screen, for the combined Excel: [{ title, head: [...], lines: [[...]] }]
+  function tables() {
+    const found = [], cells = "th,td,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]";
+    const nodes = [...all()].filter(el => el.matches("table,[role=table],[role=grid],[role=treegrid]") && visible(el));
+    for (const node of innermost(nodes)) {
+      const table = { title: "", head: [], lines: [] };
+      for (const row of [...all(node)].filter(el => el.matches("tr,[role=row]") && visible(el))) {
+        const inside = [...all(row)].filter(el => el.matches(cells));
+        const line = inside.flatMap(el => [textOf(el), ...Array(Math.max(0, (el.colSpan || 1) - 1)).fill("")]);
+        if (!line.some(Boolean)) continue;
+        if (!table.lines.length && !table.head.length && inside.every(el => el.matches("th,[role=columnheader]"))) table.head = line;
+        else table.lines.push(line);
+      }
+      const before = [...all()].filter(el => el.matches("h1,h2,h3,h4,h5,[role=heading]") && visible(el) && (el.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
+      table.title = tidy(node.querySelector("caption")?.innerText ?? node.getAttribute("aria-label") ?? "") || (before.length ? textOf(before.at(-1)) : "");
+      // Some pages keep the headings in a table of their own, above the lines
+      const last = found.at(-1);
+      if (last && !last.lines.length && !table.head.length && table.lines[0]?.length === last.head.length) last.lines = table.lines;
+      else found.push(table);
+    }
+    return found.filter(t => t.lines.length && Math.max(...t.lines.map(line => line.length)) > 1);
+  }
+
+  const here = () => (window === top ? "top" : location.origin + location.pathname);
+  const look = (step, values) => (here() === step.frame ? { count: find(step, values).length, sees: sees(values) } : null);
+  return { tidy, hasAccount, formatOf, partOf, MONTHS, describe, path, shape, textOf, roleOf, target, visible, sees, tables, here, look, act, ROW };
+})();

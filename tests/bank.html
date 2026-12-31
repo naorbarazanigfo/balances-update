@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><meta charset="utf-8"><title>בנק לדוגמה</title>
+<style>body{font:16px Arial;padding:16px} [hidden]{display:none} li{cursor:pointer;padding:6px} iframe{width:900px;height:380px}</style>
+<!-- An invented bank for the tests. Accounts and sums are not real. -->
+<h1>בנק לדוגמה</h1>
+<nav><a href="#balances" id="to-balances">ריכוז יתרות</a> · <a href="#portfolio" id="to-portfolio">שווי תיק</a></nav>
+<button id="pay">העברה</button>
+<div id="view"></div>
+<script>
+const ACCOUNTS = { "12-600-111111": 1000, "12-600-222222": 2000, "12-601-333333": 3000 };
+const inFrame = window !== top, view = document.getElementById("view");
+let account = "12-600-111111", date = "";
+function table() {
+  const base = ACCOUNTS[account];
+  return `<h2>פירוט</h2><p>חשבון ${account} נכון ל-<span>${date}</span></p><table><thead><tr><th>סוג</th><th>מטבע</th><th>יתרה</th></tr></thead>
+    <tbody><tr><td>עו"ש</td><td>ILS</td><td>${base.toLocaleString("en")}.50</td></tr><tr><td>פיקדון</td><td>USD</td><td>-${base + 7}.25</td></tr></tbody></table>
+    <button id="export"><span>ייצוא</span></button> <button id="file" hidden>Excel</button>`;
+}
+function balances() {
+  view.innerHTML = `<button id="picker" aria-haspopup="listbox">${account}</button><ul id="list" role="listbox" hidden>${Object.keys(ACCOUNTS).map(a => `<li role="option"><b>לקוח ${ACCOUNTS[a]}</b> <span>${a}</span></li>`).join("")}</ul>
+    <label>תאריך <input id="day" placeholder="dd/mm/yyyy"></label> <button id="show">הצגה</button><div id="data"></div>`;
+  const $ = id => document.getElementById(id);
+  $("picker").onclick = () => { $("list").hidden = !$("list").hidden; };
+  for (const li of $("list").children) li.onclick = () => { account = li.querySelector("span").textContent; $("picker").textContent = account; $("list").hidden = true; $("data").innerHTML = ""; };
+  $("day").onchange = () => { date = $("day").value; };
+  $("show").onclick = () => { $("data").innerHTML = "טוען"; setTimeout(() => { $("data").innerHTML = table(); wire(); }, 900); };
+  function wire() {
+    $("export").onclick = () => { $("file").hidden = false; };
+    $("file").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([`${account}|${date}`])); a.download = "report.xls"; document.body.append(a); a.click(); a.remove(); };
+  }
+}
+if (inFrame) { document.querySelector("nav").remove(); document.getElementById("pay").remove(); balances(); }
+else {
+  const route = () => { if (location.hash === "#balances") balances(); else if (location.hash === "#portfolio") view.innerHTML = `<iframe src="/portfolio-frame"></iframe>`; else view.innerHTML = ""; };
+  addEventListener("hashchange", route); route();
+}
+</script>
+</html>

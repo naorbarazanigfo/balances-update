@@ -1,0 +1,10 @@
+# Client data and bank files must never be committed
+*.json
+!extension/manifest.json
+*.xls
+*.xlsx
+*.csv
+*.pdf
+*.zip
+!docs/balances-update-extension.zip
+__pycache__/

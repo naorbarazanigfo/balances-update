@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bank Reports</title>
+<link rel="icon" href="data:,">
+<!-- Raise v on every change, so browsers do not mix old and new files -->
+<script src="update.js?v=1"></script>
+<script src="theme.js?v=1"></script>
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+<main>
+  <div class="top">
+    <div class="themes" id="themes">
+      <button type="button" aria-expanded="false" aria-controls="theme-list">עיצוב</button>
+      <div id="theme-list" role="group" aria-label="ערכת צבעים" hidden></div>
+    </div>
+    <h1 class="logo"><svg role="img" aria-label="Bank Reports"><path fill-rule="evenodd"/></svg></h1>
+  </div>
+  <nav class="banks" id="banks" aria-label="בחירת בנק"></nav>
+  <section id="soon" hidden><h2></h2><p>הממשק של הבנק הזה ייבנה אחרי שפועלים יעבוד.</p></section>
+  <div class="columns" id="ready">
+    <div class="work">
+      <section>
+        <h2 id="bank-title"></h2>
+        <p class="note">בכל שורה ממלאים חשבון ותאריך ומסמנים דוחות. אפשר להדביק כמה שורות מאקסל.</p>
+        <div class="scroll"><table id="accounts"><thead id="head"></thead><tbody id="body"></tbody></table></div>
+        <div class="row">
+          <button type="button" id="add">+ שורה</button>
+          <button type="button" id="clear">ניקוי הטבלה</button>
+        </div>
+        <label class="all"><input type="checkbox" id="all" disabled> כל החשבונות ביוזר <span class="note">ייפתח אחרי שהתוסף יכיר את רשימת החשבונות בבנק.</span></label>
+        <div class="row">
+          <button type="button" id="folder">בחירת תיקייה</button>
+          <span id="folder-name"></span>
+        </div>
+        <div class="row">
+          <button type="button" class="primary" id="run">הורדה מהבנק</button>
+          <button type="button" id="stop" hidden>עצירה</button>
+        </div>
+        <div id="status" class="msg" role="status"></div>
+      </section>
+      <section id="excel-section">
+        <h2>אקסל מרוכז</h2>
+        <p class="note" id="excel-note"></p>
+        <button type="button" class="primary" id="excel" disabled>הורדת אקסל</button>
+      </section>
+    </div>
+    <aside>
+      <section>
+        <h2>חיבור לבנק</h2>
+        <p id="bank-state" role="status">בודקים…</p>
+        <button type="button" id="open-bank">פתיחת הבנק</button>
+        <p class="note" style="margin:12px 0 0">מתחברים לבד באתר הבנק. האתר והתוסף לא רואים ולא שומרים את הסיסמה.</p>
+      </section>
+      <section id="teach-section">
+        <h2>לימוד הדוחות</h2>
+        <div id="reports"></div>
+      </section>
+      <section>
+        <h2>התוסף לכרום</h2>
+        <p id="extension-state" role="status">בודקים אם התוסף מותקן…</p>
+        <button type="button" id="manage" hidden>פתיחת דף התוספים</button>
+        <details id="how-install">
+          <summary>איך מתקינים</summary>
+          <div>
+            <ol>
+              <li><a href="balances-update-extension.zip" download>מורידים את התוסף</a> ומחלצים אותו לתיקייה קבועה.</li>
+              <li>פותחים <bdi>chrome://extensions</bdi> ומפעילים "מצב מפתח".</li>
+              <li>לוחצים על טעינת פריט unpacked ובוחרים את התיקייה שיש בה <bdi>manifest.json</bdi>.</li>
+              <li>חוזרים לכאן ומרעננים את הדף.</li>
+            </ol>
+            <p class="note">לעדכון: מחליפים את הקבצים באותה תיקייה, ולוחצים בדף התוספים על החץ העגול בכרטיס של התוסף.</p>
+          </div>
+        </details>
+      </section>
+    </aside>
+  </div>
+  <dialog id="teach" aria-labelledby="teach-title">
+    <form>
+      <h2 id="teach-title"></h2>
+      <p class="note">כותבים חשבון ותאריך לדוגמה. עדיף חשבון שלא מוצג בבנק כרגע, ותאריך שהיום בו גדול מ-12.</p>
+      <div class="row">
+        <label>מספר חשבון <input id="teach-account" dir="ltr" inputmode="numeric" autocomplete="off" required></label>
+        <label>תאריך <input id="teach-date" type="date" required></label>
+      </div>
+      <ol>
+        <li>לשונית הבנק תיפתח. מתחילים מהדף שבו היא נמצאת.</li>
+        <li>בוחרים בה את החשבון, מקלידים את התאריך ומורידים את הקובץ.</li>
+        <li>כשהקובץ יורד, הלימוד מסתיים לבד וחוזרים לכאן.</li>
+      </ol>
+      <p id="teach-error" class="warn" role="alert"></p>
+      <div class="row"><button class="primary">התחלה</button><button type="button" id="teach-cancel">ביטול</button></div>
+    </form>
+  </dialog>
+</main>
+<script src="version.js?v=1"></script>
+<script src="logo.js?v=1"></script>
+<script src="banks.js?v=1"></script>
+<script src="xlsx.js?v=1"></script>
+<script src="saver.js?v=1"></script>
+<script src="combine.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
