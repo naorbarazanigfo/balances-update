@@ -75,7 +75,30 @@ else if (location.pathname.startsWith("/ngb")) {
   paint();
   // /ngb-icon, /ngb-type: the press that was taught opens the calendar only for a person. Then the picture opens it, or only typing is left.
   const way = location.pathname.slice(5);
-  if (way) {
+  if (way === "accounts") {
+    const names = Object.keys(ACCOUNTS).map(a => (a.startsWith("12-") ? a : "12-" + a)), marks = () => JSON.parse(localStorage.marks ?? JSON.stringify(names));
+    $("whos").insertAdjacentHTML("beforeend", names.map((a, i) => `<li><input type="checkbox" class="one" id="one${i}"><label for="one${i}">לקוח ${a}</label></li>`).join(""));
+    const ones = [...document.querySelectorAll(".one")];
+    const paintMarks = () => { const on = marks(); ones.forEach((one, i) => { one.checked = on.includes(names[i]); }); box.checked = on.length === names.length; };
+    const keep = on => { localStorage.marks = JSON.stringify(on); paintMarks(); };
+    box.onchange = () => keep(box.checked ? names : []);
+    ones.forEach((one, i) => { one.onchange = () => keep(one.checked ? [...marks(), names[i]] : marks().filter(a => a !== names[i])); });
+    paintMarks();
+    localStorage.loads = +(localStorage.loads ?? 0) + 1;
+    $("ok").addEventListener("click", () => { localStorage.days = +(localStorage.days ?? 0) + 1; });
+    let shown = [];
+    // As in the bank, closing the list of accounts shows them at once
+    const close = $("who").onclick; $("who").onclick = () => { close(); if ($("whos").hidden) shown = marks(); };
+    $("show").addEventListener("click", () => { shown = marks(); });
+    $("file").onclick = () => {
+      // Once, the bank gives the file of the account before
+      if (localStorage.stale === "1") { localStorage.stale = "0"; shown = [names[2]]; }
+      const list = shown.join(","), line = cells => `<tr>${cells.map(c => `<td>${c}</td>`).join("")}</tr>`, a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([`<html><meta charset="utf-8"><table>` + [["חשבונות"], [`מספר חשבון  ${list}  תאריך ${field.value}`], ["סוג", "נכון ליום", "יתרה בשח"], ['עו"ש', field.value, "99.00"], ['סה"כ', "", "99.00"],
+        ["פירוט חשבונות"], [`תאריך ${field.value}`], ["סוג", "מספר חשבון", "יתרה בשח"], ...shown.map((n, i) => [i ? "" : 'עו"ש ש"ח', n, "99.00"]), ["פירוט אשראי"], [`תאריך ${field.value}`], ["סוג", "מספר חשבון", "יתרה בשח"], ...shown.map((n, i) => [i ? "" : "הלוואה", n, "-5.00"])].map(line).join("") + "</table></html>"]));
+      a.download = "DailyBalances.xls"; a.click();
+    };
+  } else if (way) {
     $("open-cal").insertAdjacentHTML("afterend", `<div><span><input id="cal-field" placeholder="dd/mm/yyyy"></span><button type="button" id="icon"><svg width="16" height="16"><rect width="16" height="16"/></svg></button></div>`);
     picker.hidden = true; picker.style.display = "none";
     const open = () => { picker.hidden = false; picker.style.display = "block"; };
@@ -84,7 +107,7 @@ else if (location.pathname.startsWith("/ngb")) {
     $("cal-field").onchange = () => { picker.dataset.day = $("cal-field").value; };
   }
   $("ok").onclick = () => { field.value = picker.dataset.day; $("whens").hidden = true; };
-  $("show").addEventListener("click", () => { if (!box.checked) $("file").remove(); });
+  $("show").addEventListener("click", () => { if (!box.checked && way !== "accounts") $("file").remove(); });
 }
 else if (location.pathname === "/calendar") {
   wholeReport();

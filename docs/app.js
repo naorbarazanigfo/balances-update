@@ -128,7 +128,7 @@ $("all").addEventListener("click", async () => {
   if (learning) return say("קודם מסיימים את הלימוד, או מבטלים אותו.", true);
   if (!date || date > isoDay(new Date())) return say("בוחרים תאריך לכל החשבונות, עד היום.", true);
   await refresh();
-  const known = reports().filter(report => taught[report.id] && !taught[report.id].whole), whole = reports().filter(report => taught[report.id]?.whole);
+  const known = reports().filter(report => taught[report.id] && (!taught[report.id].whole || taught[report.id].split)), whole = reports().filter(report => taught[report.id]?.whole && !taught[report.id].split);
   if (!known.length && whole.length) {
     rows = [{ ...emptyRow(date), want: Object.fromEntries(reports().map(r => [r.id, whole.includes(r)])) }];
     draw();
@@ -167,6 +167,11 @@ if (Saver.supported) Saver.recall().then(handle => { if (handle && !folder) { fo
 const split = name => { const m = name.match(/^(.*)\.([^.]+)$/); return m ? [m[1], m[2]] : [name, "bin"]; };
 async function store(m) {
   let name = null;
+  if (m.account) {
+    const sheets = await Xlsx.read(Uint8Array.from(atob(m.data), c => c.charCodeAt(0))).catch(() => null);
+    // A file without the date is refused only at first. The second time it comes down, and the line says to look at it.
+    if (Combine.whose(sheets ?? [], m.account) === "other" || (!m.again && sheets && !Combine.hasDate(sheets, m.date))) return window.postMessage({ type: "stored", id: m.id, name, wrong: true, tag: TAG, from: "site" }, location.origin);
+  }
   try { name = await Saver.save(folder, ...split(m.name), new Blob([Uint8Array.from(atob(m.data), c => c.charCodeAt(0))])); }
   catch { /* the file stays in Chrome's folder, and the row says so */ }
   window.postMessage({ type: "stored", id: m.id, name, tag: TAG, from: "site" }, location.origin);
@@ -201,7 +206,7 @@ $("run").addEventListener("click", async () => {
   jobs.clear();
   const list = [], seen = new Map();
   for (const row of rows.filter(filled)) for (const report of reports().filter(x => row.want[x.id])) {
-    const account = taught[report.id].whole ? WHOLE : row.account, same = [account, row.date, report.id].join("|");
+    const account = taught[report.id].whole && !(taught[report.id].split && row.account) ? WHOLE : row.account, same = [account, row.date, report.id].join("|");
     if (row.state[report.id]?.state === "saved") continue; // only what is still missing
     row.state[report.id] = { state: "waiting" };
     if (seen.has(same)) { seen.get(same).push(row); continue; }
@@ -231,6 +236,11 @@ function jobNews(m) {
     reading = reading.then(async () => {
       // The file itself is better than the screen, which may show only a part
       const sheets = m.content ? await Xlsx.read(Uint8Array.from(atob(m.content), c => c.charCodeAt(0))).catch(() => null) : null;
+      // The report was asked for one account, so the file itself has to say that it is of this account only
+      const whose = m.alone ? Combine.whose(sheets ?? [], job.account) : "same";
+      if (whose !== "same") for (const row of job.rows) { row.state[report.id] = { state: "check", file: m.file, text: whose === "other" ? `${m.file}: בקובץ מופיע חשבון אחר, ולכן הוא לא נכנס לאקסל.` : `${m.file}: לא מצאנו בקובץ את מספר החשבון. פותחים אותו ובודקים.` }; drawStates(row, rows.indexOf(row)); }
+      if (whose === "other") return;
+      if (m.alone && whose === "same" && !Combine.hasDate(sheets, job.date)) for (const row of job.rows) { row.state[report.id] = { state: "check", file: m.file, text: `${m.file}: התאריך שביקשתם לא מופיע בתוך הקובץ. פותחים אותו ובודקים.` }; drawStates(row, rows.indexOf(row)); }
       const inside = Combine.fromSheets(sheets ?? []), fromFile = inside.length > 0;
       results.set([job.bank.id, job.account, job.date, report.id].join("|"), { bank: job.bank.name, account: job.account, date: job.date, report: report.title, file: m.file, fromFile, tables: fromFile ? inside : m.tables ?? [] });
       drawExcel();
@@ -282,7 +292,7 @@ function drawSide() {
   drawnSide = now;
   $("reports").replaceChildren(...bank.reports.map(report => {
     const known = taught[report.id], now = learning?.bank === bank.id && learning.report === report.id;
-    const text = report.soon ? "בהמשך." : now ? "בלימוד עכשיו, בלשונית הבנק." : !known ? "עוד לא נלמד." : `נלמד ב-${known.on.split("-").reverse().join("/")}.` + (known.whole ? " כל החשבונות בקובץ אחד." : "") + (known.dated ? "" : " רק להיום.");
+    const text = report.soon ? "בהמשך." : now ? "בלימוד עכשיו, בלשונית הבנק." : !known ? "עוד לא נלמד." : `נלמד ב-${known.on.split("-").reverse().join("/")}.` + (known.split ? " כל חשבון בקובץ נפרד, או כולם יחד." : known.whole ? " כל החשבונות בקובץ אחד." : "") + (known.dated ? "" : " רק להיום.");
     const box = make("div", { className: "report" }, make("b", { textContent: report.title }), make("p", { textContent: text, className: !report.soon && !known && !now ? "warn" : "" }));
     if (report.soon) return box;
     const why = failed[report.id];

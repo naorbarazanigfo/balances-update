@@ -48,6 +48,15 @@ async function restart(tabId, url) {
 }
 
 const firstAccount = steps => steps.find(s => s.pick === "account" || s.value === "account");
+// A report that was taught with "all the accounts" marked can come down for one account: that box is replaced by the box of the account
+const WHOLE = "כל החשבונות";
+const isEvery = s => s.want === true && Boolean(s.at?.text?.includes(WHOLE));
+const canSplit = taught => Boolean(taught.whole && taught.steps.some(isEvery));
+function splitSteps(taught) {
+  const at = taught.steps.findIndex(isEvery);
+  // The presses before it depend on what the bank shows as chosen now, so one that is not found is passed over
+  return taught.steps.map((s, i) => (i > at ? s : i < at ? { ...s, soft: true } : { do: "click", pick: "account", split: true, tag: s.at.tag, at: s.at, frame: s.frame, wait: s.wait }));
+}
 
 // ---- Teaching. Kept in the session storage, because Chrome stops this worker while the user looks for the report
 let line = Promise.resolve();
@@ -105,6 +114,7 @@ const fileTaught = item => inTurn(async () => {
   if (item && Date.now() - state.last > 180000) return;
   // Several presses on one box: only how it was left matters
   const steps = state.steps.filter((s, i, list) => !(s.want !== undefined && list.slice(i + 1).some(later => later.want !== undefined && JSON.stringify(later.at) === JSON.stringify(s.at)))), bad = text => endTeaching(state, { error: text });
+  for (let i = steps.length - 1, seen = false; i >= 0; i--) if (steps[i].box) { if (seen) steps.splice(i, 1); seen = true; }
   const chosen = steps.some(s => s.pick === "account" || s.value === "account"), whole = state.whole || (!chosen && steps.some(s => s.every));
   const picks = steps.filter(s => s.pick === "account" && !s.inner).length;
   if (!steps.length || !["click", "enter"].includes(steps.at(-1).do)) return bad("הקובץ ירד בלי לחיצה שהתוסף זיהה, ולכן הדוח לא נלמד.");
@@ -157,9 +167,9 @@ async function contentOf(item, tabId) {
   const data = await bytesOf(item, tabId).catch(() => null);
   return data && atob(data).length === item.fileSize ? data : null;
 }
-async function toSite(name, data, siteTab) {
-  const answer = await Promise.race([chrome.tabs.sendMessage(siteTab, { type: "file", id: crypto.randomUUID(), name, data }), wait(60000)]).catch(() => null);
-  return answer?.name ?? null;
+async function toSite(name, data, siteTab, own) {
+  const answer = await Promise.race([chrome.tabs.sendMessage(siteTab, { type: "file", id: crypto.randomUUID(), name, data, ...own }), wait(60000)]).catch(() => null);
+  return answer ?? {};
 }
 // True when the site has the file and Chrome has nothing left to save
 async function straight(item, wanted, name) {
@@ -172,16 +182,17 @@ async function straight(item, wanted, name) {
     if (!now || now.state === "interrupted" || i > 30) return false;
     if (now.bytesReceived === size && (now.totalBytes <= 0 || now.totalBytes === size)) break;
   }
-  const kept = await toSite(name.split("/").pop(), data, wanted.siteTab);
-  if (!kept) return false;
-  wanted.done = { data, file: kept };
+  // The site looks inside the file, and does not write one that belongs to another account
+  const { name: kept, wrong } = await toSite(name.split("/").pop(), data, wanted.siteTab, wanted.account && { account: wanted.account, date: wanted.date, again: wanted.again });
+  if (!kept && !wrong) return false;
+  wanted.done = { data, file: kept, wrong };
   await chrome.downloads.cancel(item.id).catch(() => {});
   await chrome.downloads.erase({ id: item.id }).catch(() => {});
   return true;
 }
 async function toFolder(item, data, siteTab) {
   try {
-    const answer = { name: await toSite(item.filename.split(/[\\/]/).pop().replace(/ \(\d+\)(?=\.[^.]*$|$)/, ""), data, siteTab) };
+    const answer = await toSite(item.filename.split(/[\\/]/).pop().replace(/ \(\d+\)(?=\.[^.]*$|$)/, ""), data, siteTab);
     if (!answer.name) return null;
     await chrome.downloads.removeFile(item.id).catch(() => {});
     await chrome.downloads.erase({ id: item.id }).catch(() => {});
@@ -246,34 +257,47 @@ async function prepareDay(tabId, step, values, bank) {
   return answer?.result ?? null;
 }
 
+// The date is chosen once. For the next account only the account is changed on the same page, and the file is asked for again:
+// the presses until the date is opened, and the last one. null when the taught presses cannot be parted this way.
+function nextSteps(steps) {
+  const pick = steps.findIndex(s => s.split || s.box), day = steps.findIndex(s => s.do === "day" || s.pick === "date" || s.value === "date");
+  if (pick < 0 || day < pick) return null;
+  const field = steps[day].value === "date", open = field ? day : steps.findLastIndex((s, i) => i > pick && i < day && s.at?.role === "combobox");
+  return open < 0 ? null : [...steps.slice(0, open), steps.at(-1)].map((s, i, list) => ({ ...s, wait: i === list.length - 1 ? 2500 : Math.min(s.wait, 1200) }));
+}
+
 const clean = text => text.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").replace(/[. ]+$/, "").trim();
 
-async function runJob(job, tabId, siteTab) {
+async function runJob(job, tabId, siteTab, { again = false, same = false } = {}) {
   const taught = (await chrome.storage.local.get(key(job.bank, job.report)))[key(job.bank, job.report)];
   if (!taught) throw new Problem("הדוח עוד לא נלמד.");
   if (!taught.dated && job.date !== today()) throw new Problem("הדוח נלמד בלי בחירת תאריך, ולכן אפשר להוריד אותו רק להיום.");
   tabId = (await bankTab(job.bank, taught.start))?.id ?? tabId;
   await front(tabId);
-  const values = { account: taught.whole ? "" : job.account, date: job.date };
+  const split = canSplit(taught) && job.account !== WHOLE, full = split ? splitSteps(taught) : taught.steps, short = same ? nextSteps(full) : null, steps = short ?? full;
+  if (same && !short) same = false;
+  const alone = split || steps.some(s => s.box), checked = Boolean(split || taught.whole || taught.sees.account);
+  const values = { account: taught.whole && !split ? "" : job.account, date: job.date };
   await checkTab(tabId, job.bank);
-  if (!await restart(tabId, taught.start)) throw new Problem("הדף של הבנק לא נטען.");
+  if (!same && !await restart(tabId, taught.start)) throw new Problem("הדף של הבנק לא נטען.");
   let tables = [];
-  for (const [i, step] of taught.steps.entries()) {
-    const last = i === taught.steps.length - 1;
-    await wait(step.wait);
+  for (const [i, step] of steps.entries()) {
+    const last = i === steps.length - 1;
+    await wait(step.wait + (last && again ? 5000 : 0));
     if (step.do === "day" && await prepareDay(tabId, step, values, job.bank) === "typed") continue;
     let frame;
     try { frame = await locate(tabId, step, values, job.bank, last && taught.sees); }
     catch (e) {
       if (step.soft && !last && e instanceof Problem && !e.fatal && !stopping) continue;
-      if (e instanceof Problem && !e.fatal && !stopping) e.message = `שלב ${i + 1} מתוך ${taught.steps.length}: ${e.message}`;
+      if (e instanceof Problem && !e.fatal && !stopping) e.message = `שלב ${i + 1} מתוך ${steps.length}: ${e.message}`;
+      if (step.split) await keepOutline(tabId, step, job);
       throw e;
     }
     if (last) {
       tables = (await inPage(tabId, () => BankPage.tables(), []).catch(() => [])).flatMap(r => r.result);
       const [y, m, d] = job.date.split("-");
       await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: "MAIN", func: watchFiles }).catch(() => {});
-      expected = { tabId, siteTab, folder: job.folder, bank: job.bank, source: taught.source, name: `${FOLDER}/${clean(`${BANKS[job.bank].name} ${job.account} ${job.title} ${d}-${m}-${y}`)}` };
+      expected = { again, date: job.date, tabId, siteTab, account: alone ? job.account : undefined, folder: job.folder, bank: job.bank, source: taught.source, name: `${FOLDER}/${clean(`${job.account} - ${d}-${m}-${y}${job.report === "balances" ? "" : ` - ${job.title}`}`)}` };
     }
     const [done] = await inPage(tabId, (s, v) => BankPage.act(s, v), [step, values], [frame]).catch(e => { if (last) return [{ result: true }]; throw e; });
     if (done?.result?.error) throw new Problem(done.result.error);
@@ -281,13 +305,14 @@ async function runJob(job, tabId, siteTab) {
   }
   const until = Date.now() + FILE;
   while (Date.now() < until) {
-    if (expected.done) return { content: /\.(xlsx?|html?|xml)$/i.test(expected.done.file) ? expected.done.data : null, file: expected.done.file, outside: false, tables, checked: Boolean(taught.whole || taught.sees.account) };
+    if (expected.done?.wrong) throw new Problem("הקובץ שהבנק הוריד הוא של חשבון אחר או של תאריך אחר, ולכן לא נשמר.", { retry: true });
+    if (expected.done) return { content: /\.(xlsx?|html?|xml)$/i.test(expected.done.file) ? expected.done.data : null, file: expected.done.file, outside: false, tables, checked, alone };
     if (expected.holding) { await wait(100); continue; }
     if (expected.id != null) {
       const [item] = await chrome.downloads.search({ id: expected.id });
       if (item?.state === "complete") {
         const data = await contentOf(item, tabId), kept = job.folder && data && await toFolder(item, data, siteTab);
-        return { content: /\.(xlsx?|html?|xml)$/i.test(item.filename) ? data : null, file: kept || item.filename.split(/[\\/]/).pop(), outside: Boolean(job.folder && !kept), tables, checked: Boolean(taught.whole || taught.sees.account) };
+        return { content: /\.(xlsx?|html?|xml)$/i.test(item.filename) ? data : null, file: kept || item.filename.split(/[\\/]/).pop(), outside: Boolean(job.folder && !kept), tables, checked, alone };
       }
       if (!item || item.state === "interrupted") throw new Problem("ההורדה נקטעה.");
     } else await checkTab(tabId, job.bank);
@@ -296,17 +321,23 @@ async function runJob(job, tabId, siteTab) {
   throw new Problem(expected.id != null ? job.folder ? "ההורדה לא הסתיימה. ייתכן שכרום מחכה בחלון שמירה: לא הצלחנו לקרוא את הקובץ כדי לשמור אותו ישר בתיקייה שבחרתם." : "ההורדה לא הסתיימה. ייתכן שכרום מחכה בחלון שמירה. כשבוחרים תיקייה באתר, הקובץ נשמר בה בלי החלון." : "נלחץ כפתור ההורדה, אבל לא התקבל קובץ.", { state: "check" });
 }
 
+async function keepOutline(tabId, step, job) {
+  const [found] = await inPage(tabId, s => BankPage.listOutline(s), [step]).catch(() => []);
+  if (found) await chrome.storage.local.set({ [`list:${job.bank}:${job.report}`]: found.result });
+}
+
 // Every account of the user: the taught presses are repeated until the list is open, and then it is only read
 async function listAccounts(job, tabId) {
   const taught = (await chrome.storage.local.get(key(job.bank, job.report)))[key(job.bank, job.report)];
   if (!taught) throw new Problem("הדוח עוד לא נלמד.");
-  const step = firstAccount(taught.steps), values = { account: "", date: job.date };
+  const steps = canSplit(taught) ? splitSteps(taught) : taught.steps, step = firstAccount(steps), values = { account: "", date: job.date };
+  if (!step) throw new Problem("מלמדים את הדוח שוב, ובוחרים את החשבון מהרשימה.");
   tabId = (await bankTab(job.bank, taught.start))?.id ?? tabId;
   await front(tabId);
-  if (!step.form) throw new Problem(step.do === "type" ? "בלימוד החשבון הוקלד ולא נבחר מרשימה. מלמדים את הדוח שוב ובוחרים את החשבון מהרשימה." : "מלמדים את הדוח שוב, ובוחרים את החשבון מהרשימה.");
+  if (!step.form && !step.split) throw new Problem(step.do === "type" ? "בלימוד החשבון הוקלד ולא נבחר מרשימה. מלמדים את הדוח שוב ובוחרים את החשבון מהרשימה." : "מלמדים את הדוח שוב, ובוחרים את החשבון מהרשימה.");
   await checkTab(tabId, job.bank);
   if (!await restart(tabId, taught.start)) throw new Problem("הדף של הבנק לא נטען.");
-  for (const before of taught.steps.slice(0, taught.steps.indexOf(step))) {
+  for (const before of steps.slice(0, steps.indexOf(step))) {
     await wait(before.wait);
     if (before.do === "day" && await prepareDay(tabId, before, values, job.bank) === "typed") continue;
     let frame;
@@ -326,6 +357,7 @@ async function listAccounts(job, tabId) {
     last = JSON.stringify(found?.result);
     await wait(700);
   }
+  if (step.split) await keepOutline(tabId, step, job);
   throw new Problem("רשימת החשבונות לא נמצאה במסך של הבנק. אם הבנק שינה את המסך, מלמדים את הדוח מחדש.");
 }
 async function accountsOf({ bank, reports, date }, siteTab) {
@@ -345,16 +377,24 @@ async function run(jobs, siteTab) {
   const tab = await bankTab(jobs[0].bank);
   if (!tab) return { error: `לא נמצאה לשונית מחוברת לבנק ${BANKS[jobs[0].bank].name}. פותחים את הבנק, מתחברים וחוזרים לכאן.` };
   running = true; stopping = false;
+  // Whatever went wrong on the page that was left open, the account is tried once more from the beginning
+  const attempt = (job, same) => runJob(job, tab.id, siteTab, { same }).catch(e => {
+    if (stopping || e.fatal || !(e instanceof Problem) || !(e.retry || same)) throw e;
+    expected = null;
+    return runJob(job, tab.id, siteTab, { again: true });
+  });
   (async () => {
     await forbidMany();
     await allowMany(jobs[0].bank);
     await front(tab.id); // Chrome does not draw a hidden tab, and some pages wait for that
     let over = "";
+    let before = null; // the last report that came down, while its page is still open
     for (const job of jobs) {
       if (over) { await tell({ type: "job", id: job.id, state: "unsaved", text: over }); continue; }
       await tell({ type: "job", id: job.id, state: "working" });
-      try { await tell({ type: "job", id: job.id, state: "saved", ...await runJob(job, tab.id, siteTab) }); }
+      try { await tell({ type: "job", id: job.id, state: "saved", ...await attempt(job, before?.report === job.report && before.date === job.date) }); before = job; }
       catch (e) {
+        before = null;
         const known = e instanceof Problem;
         await tell({ type: "job", id: job.id, state: e.state ?? "unsaved", text: known ? e.message : "תקלה לא צפויה: " + e.message });
         if (e.fatal || stopping) over = stopping ? "נעצר לפי בקשתכם." : e.message;
@@ -394,7 +434,7 @@ const FROM_SITE = {
   status: async ({ bank }) => {
     const all = await chrome.storage.local.get(null), taught = {}, failed = {};
     for (const [name, value] of Object.entries(all)) if (name.startsWith(`failed:${bank}:`)) failed[name.split(":")[2]] = value;
-    for (const [name, value] of Object.entries(all)) if (name.startsWith(`taught:${bank}:`)) taught[name.split(":")[2]] = { on: value.on, dated: value.dated, checked: value.whole || value.sees.account, whole: Boolean(value.whole), listed: Boolean(firstAccount(value.steps)?.form), trail: trailOf(value.steps) };
+    for (const [name, value] of Object.entries(all)) if (name.startsWith(`taught:${bank}:`)) taught[name.split(":")[2]] = { on: value.on, dated: value.dated, checked: value.whole || value.sees.account, whole: Boolean(value.whole), split: canSplit(value), listed: Boolean(firstAccount(value.steps)?.form), trail: [...trailOf(value.steps), ...(all[name.replace("taught:", "list:")] ? ["", "מבנה רשימת החשבונות:", ...all[name.replace("taught:", "list:")]] : [])] };
     const state = await teaching(), tab = await bankTab(bank);
     return { taught, failed, teaching: state ? { bank: state.bank, report: state.report } : null, connected: Boolean(tab), site: tab ? new URL(tab.url).hostname : "" };
   },

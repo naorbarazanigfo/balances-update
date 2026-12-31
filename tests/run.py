@@ -12,11 +12,11 @@ OPENSSL = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
 SITE = "https://naorbarazanigfo.github.io/balances-update/"
 BANK = "https://biz2.bankhapoalim.co.il/home"
 args = sys.argv[1:]
-only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "folder_new_window", "folder_whole", "folder_unreadable", "all_accounts", "long_list", "file_from_elsewhere", "file_in_new_window", "no_file", "whole_report", "calendar", "bank_calendar", "calendar_by_picture", "calendar_by_typing", "unknown_account", "signed_out") else None
+only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "folder_new_window", "folder_whole", "folder_unreadable", "all_accounts", "long_list", "file_from_elsewhere", "file_in_new_window", "no_file", "whole_report", "calendar", "bank_calendar", "each_account", "calendar_by_picture", "calendar_by_typing", "unknown_account", "signed_out") else None
 shots = Path(args[0]) if args else None
 
 # In these tests Chrome is set to ask where to save every file
-ASKS = ("folder", "folder_new_window", "folder_whole")
+ASKS = ("each_account", "folder", "folder_new_window", "folder_whole")
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -146,7 +146,8 @@ def test_menu(folder, chrome, site, bank):
       const blob = Xlsx.make([{ name: 'א', head: ['חשבונות'], lines: lines.slice(1) }]);
       return Combine.sheets([{ bank: 'ב', account: 'כל החשבונות', date: '2025-11-30', report: 'ר', file: 'f', tables: Combine.fromSheets(await Xlsx.read(new Uint8Array(await blob.arrayBuffer()))) }]); })()""")
     day = {"date": "2025-11-30"}
-    assert [x["name"] for x in made] == ["ר", "ר - סיכומים", "קבצים"], made
+    assert [x["name"] for x in made] == ["טבלה מרכזת", "ר", "ר - סיכומים", "קבצים"], made
+    assert made[0]["head"] == ["מספר חשבון", "שקל", "דולר", "אירו", "תאריך"] and made.pop(0)["lines"] == [["12-600-111111", 10, 5, "", day], ["12-600-222222", "", "", 0, day]], made
     assert made[0]["head"] == ["בנק", "מספר חשבון", "תאריך", "טבלה", "סוג", "יתרה בשח", "יתרה במטבע", "מטבע"], made[0]
     assert made[0]["lines"] == [["ב", "12-600-111111", day, "פירוט חשבונות", 'עו"ש ש"ח', 10, "", ""], ["ב", "12-600-222222", day, "פירוט חשבונות", 'עו"ש ש"ח', "", "", ""], ["ב", "12-600-111111", day, "פירוט חשבונות", 'עו"ש מט"ח', 20, 5, "דולר"],
         ["ב", "12-600-222222", day, "פירוט חשבונות", 'עו"ש מט"ח', 0, 0, "אירו"], ["ב", "12-600-222222", day, "פירוט אשראי", "הלוואה", -5, "", ""]], made[0]
@@ -170,8 +171,9 @@ def download(folder, site, bank, report, title, doc):
     states = site.js(f"rows.map(r => r.state.{report}.state)")
     assert states == ["saved", "saved"], [states, site.js(STATUS)]
     # Every file holds its own account and date
+    extra = "" if report == "balances" else f" - {title}"
     files = {p.name: p.read_text() for p in (folder / "downloads/דוחות בנקים").iterdir()}
-    assert files == {f"פועלים 600-111111 {title} 30-11-2025.xls": "12-600-111111|30/11/2025", f"פועלים 333333 {title} 15-10-2025.xls": "12-601-333333|15/10/2025"}, files
+    assert files == {f"600-111111 - 30-11-2025{extra}.xls": "12-600-111111|30/11/2025", f"333333 - 15-10-2025{extra}.xls": "12-601-333333|15/10/2025"}, files
     sheets = site.js("Combine.sheets([...results.values()])")
     assert [x["name"] for x in sheets] == [title, "קבצים"], sheets
     assert sheets[0]["head"] == ["בנק", "מספר חשבון", "תאריך", "טבלה", "סוג", "מטבע", "יתרה"], sheets[0]
@@ -198,7 +200,7 @@ def test_folder(folder, chrome, site, bank):
     site.wait("running"); site.wait(f"!running && {STATUS}.includes('האקסל')", 50); site.shot("folder")
     saved = site.js("(async () => { const all = {}; for await (const [name, file] of folder) all[name] = name.endsWith('xlsx') ? '' : await (await file.getFile()).text(); return all; })()")
     book = [name for name in saved if name.endswith(".xlsx")]
-    assert len(book) == 1 and saved == {"פועלים 600-111111 ריכוז יתרות 30-11-2025.xls": "12-600-111111|30/11/2025", "פועלים 333333 ריכוז יתרות 15-10-2025.xls": "12-601-333333|15/10/2025", book[0]: ""}, [saved, site.js(STATUS)]
+    assert len(book) == 1 and saved == {"600-111111 - 30-11-2025.xls": "12-600-111111|30/11/2025", "333333 - 15-10-2025.xls": "12-601-333333|15/10/2025", book[0]: ""}, [saved, site.js(STATUS)]
     nothing_in_chrome(folder)
 
 # Chrome makes this folder only when it gives a file its place, so without it no window to save could have opened
@@ -217,7 +219,7 @@ def test_folder_new_window(folder, chrome, site, bank):
     pick(site); bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/popup"); bank.wait("location.pathname === '/popup' && document.readyState === 'complete'")
     teach(site, bank, 0, "document"); site.wait("taught.balances")
     saved = one_row(site)
-    assert saved == {"פועלים 600-111111 ריכוז יתרות 30-11-2025.xls": "12-600-111111|30/11/2025"}, [saved, site.js(STATUS)]
+    assert saved == {"600-111111 - 30-11-2025.xls": "12-600-111111|30/11/2025"}, [saved, site.js(STATUS)]
     nothing_in_chrome(folder)
 
 def test_folder_whole(folder, chrome, site, bank):
@@ -227,7 +229,7 @@ def test_folder_whole(folder, chrome, site, bank):
     bank.type("document.getElementById('day')", "31/12/2025"); bank.click("document.getElementById('show')"); bank.click("document.getElementById('file')")
     site.wait("taught.balances?.whole && taught.balances.dated")
     saved = one_row(site)
-    assert list(saved) == ["פועלים כל החשבונות ריכוז יתרות 30-11-2025.xls"] and "30/11/2025" in saved[list(saved)[0]], [saved, site.js(STATUS)]
+    assert list(saved) == ["כל החשבונות - 30-11-2025.xls"] and "30/11/2025" in saved[list(saved)[0]], [saved, site.js(STATUS)]
     assert len(site.js("Combine.sheets([...results.values()])")[0]["lines"]) == 3
     nothing_in_chrome(folder)
 
@@ -238,7 +240,7 @@ def test_folder_unreadable(folder, chrome, site, bank):
     site.js("rows = [{ ...emptyRow('2025-11-30'), account: '600-111111' }]; rows[0].want.portfolio = false; draw(); document.getElementById('run').click()")
     site.wait("running"); site.wait("!running", 40)
     files = {p.name: p.read_text() for p in (folder / "downloads/דוחות בנקים").iterdir()}
-    assert files == {"פועלים 600-111111 ריכוז יתרות 30-11-2025.xls": "12-600-111111|30/11/2025"}, files
+    assert files == {"600-111111 - 30-11-2025.xls": "12-600-111111|30/11/2025"}, files
     assert "לא הצלחנו להעביר" in site.js("JSON.stringify(rows[0].state)"), site.js("rows[0].state")
 
 def test_file_from_elsewhere(folder, chrome, site, bank):
@@ -276,7 +278,7 @@ def test_whole_report(folder, chrome, site, bank):
     site.js("rows.push({ ...emptyRow('2025-11-30'), account: '600-111111', want: { balances: true } }); draw(); document.getElementById('run').click()")
     site.wait("running"); site.wait(f"!running && {STATUS}.includes('ירדו 1 מתוך 1')", 40)
     files = {p.name: p.read_text("utf-8") for p in (folder / "downloads/דוחות בנקים").iterdir()}
-    assert list(files) == ["פועלים כל החשבונות ריכוז יתרות 30-11-2025.xls"] and "30/11/2025" in files[list(files)[0]], files
+    assert list(files) == ["כל החשבונות - 30-11-2025.xls"] and "30/11/2025" in files[list(files)[0]], files
     sheet = site.js("Combine.sheets([...results.values()])")[0]
     assert sheet["head"][4:] == ["מטבע", "יתרה"] and sheet["lines"][0] == ["פועלים", "12-600-111111", {"date": "2025-11-30"}, "ריכוז יתרות נכון ל-30/11/2025", "ILS", 1000.75] and len(sheet["lines"]) == 3, sheet
 
@@ -321,8 +323,8 @@ def test_bank_calendar(folder, chrome, site, bank):
     site.js("rows = ['2025-02-28', '2026-12-01', '2024-06-30'].map(emptyRow); for (const r of rows) r.want.portfolio = false; draw(); document.getElementById('run').click()")
     site.wait("running"); site.wait("!running", 45)
     files = {p.name: p.read_text("utf-8") for p in (folder / "downloads/דוחות בנקים").iterdir()}
-    assert sorted(files) == [f"פועלים כל החשבונות ריכוז יתרות {d}.xls" for d in ("01-12-2026", "28-02-2025")], [list(files), site.js(STATUS)]
-    assert "01/12/2026" in files["פועלים כל החשבונות ריכוז יתרות 01-12-2026.xls"] and "28/02/2025" in files["פועלים כל החשבונות ריכוז יתרות 28-02-2025.xls"], files
+    assert sorted(files) == [f"כל החשבונות - {d}.xls" for d in ("01-12-2026", "28-02-2025")], [list(files), site.js(STATUS)]
+    assert "01/12/2026" in files["כל החשבונות - 01-12-2026.xls"] and "28/02/2025" in files["כל החשבונות - 28-02-2025.xls"], files
     assert "לא מאפשר לבחור את התאריך" in site.js(STATUS), site.js(STATUS)
     bank.js("localStorage.all = '0'") # and now it is off
     site.js("rows = [emptyRow('2025-03-31')]; rows[0].want.portfolio = false; draw(); document.getElementById('run').click()")
@@ -345,6 +347,30 @@ def closed_calendar(folder, site, bank, way):
 def test_calendar_by_picture(folder, chrome, site, bank): closed_calendar(folder, site, bank, "icon")
 def test_calendar_by_typing(folder, chrome, site, bank): closed_calendar(folder, site, bank, "type")
 
+# Taught once with "all the accounts", and then every account comes down alone, although the bank remembers the marks
+def test_each_account(folder, chrome, site, bank):
+    pick(site); bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/ngb-accounts"); bank.wait("location.pathname === '/ngb-accounts' && document.readyState === 'complete'")
+    site.click("document.querySelector('.report button')")
+    site.js("document.getElementById('teach-whole').click(); document.getElementById('teach-date').value = '2026-11-30'"); site.click("document.querySelector('#teach .primary')")
+    site.wait("!document.getElementById('teach').open")
+    for find in ("#who", "#every", "#every", "#who", "#when", "#open-cal", ".ngb-dp-arrow-btn"): bank.click(f"document.querySelector('{find}')")
+    bank.click("document.querySelector('[aria-label=\"30/11/2026\"] .rb-day')"); bank.click("document.getElementById('ok')")
+    bank.click("document.getElementById('show')"); bank.click("document.getElementById('file')")
+    site.wait("taught.balances?.split")
+    bank.js("localStorage.marks = JSON.stringify(['12-601-333333', '12-600-222222']); localStorage.stale = '1'") # left from a visit of the user
+    site.js("document.getElementById('all-date').value = '2026-11-17'; document.getElementById('all').click()"); site.wait("running"); site.wait("!running", 30)
+    assert site.js("rows.map(r => [r.account, r.date])") == [[a, "2026-11-17"] for a in ("600-111111", "600-222222", "601-333333")], [site.js("rows"), site.js(STATUS)]
+    site.js("for (const r of rows) r.want.portfolio = false; document.getElementById('run').click()")
+    site.wait("running"); site.wait(f"!running && {STATUS}.includes('האקסל')", 55)
+    saved = {name: text for name, text in site.js(SAVED).items() if not name.endswith("xlsx")}
+    assert sorted(saved) == [f"{a} - 17-11-2026.xls" for a in ("600-111111", "600-222222", "601-333333")], [list(saved), site.js(STATUS)]
+    for name, text in saved.items(): assert "17/11/2026" in text and [a for a in ("600-111111", "600-222222", "601-333333") if a in text] == [name[:10]], [name, text]
+    book = site.js("Combine.sheets([...results.values()])")
+    assert book[0]["name"] == "טבלה מרכזת" and book[0]["head"] == ["מספר חשבון", "שקל", "דולר", "אירו", "תאריך"] and [l[:2] for l in book[0]["lines"]] == [["12-600-111111", 99], ["12-600-222222", 99], ["12-601-333333", 99]], book[0]
+    # The page was loaded for teaching, for the list, for the first account, and once more after a file of another account
+    assert bank.js("localStorage.loads") == "5" and bank.js("localStorage.days") == "3", [bank.js("localStorage.loads"), bank.js("localStorage.days")]
+    nothing_in_chrome(folder)
+
 def load_all(site):
     site.js("document.getElementById('all-date').value = '2025-11-30'; document.getElementById('all').click()")
     site.wait("running"); site.wait("!running", 40)
@@ -357,7 +383,7 @@ def test_all_accounts(folder, chrome, site, bank):
     site.js("document.getElementById('run').click()")
     site.wait("running"); site.wait("!running", 60)
     files = {p.name: p.read_text() for p in (folder / "downloads/דוחות בנקים").iterdir()}
-    assert files == {f"פועלים {a} ריכוז יתרות 30-11-2025.xls": f"12-{a}|30/11/2025" for a in ("600-111111", "600-222222", "601-333333")}, files
+    assert files == {f"{a} - 30-11-2025.xls": f"12-{a}|30/11/2025" for a in ("600-111111", "600-222222", "601-333333")}, files
 
 def test_long_list(folder, chrome, site, bank):
     bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/long"); bank.wait("location.pathname === '/long' && document.readyState === 'complete'")

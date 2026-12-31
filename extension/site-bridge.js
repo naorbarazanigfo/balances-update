@@ -13,7 +13,7 @@
   window.addEventListener("message", async e => {
     if (e.source !== window || e.data?.tag !== TAG || e.data.from !== "site") return;
     const { tag, from, id, ...message } = e.data;
-    if (message.type === "stored") { saving.get(id)?.({ name: message.name }); saving.delete(id); return; }
+    if (message.type === "stored") { saving.get(id)?.({ name: message.name, wrong: message.wrong }); saving.delete(id); return; }
     let answer;
     try { answer = await chrome.runtime.sendMessage(message); }
     catch { answer = { error: "התוסף עודכן. צריך לרענן את הדף." }; }

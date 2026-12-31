@@ -25,8 +25,14 @@ globalThis.BankPage ??= (() => {
     return undefined;
   }
   function readAccount(text, { spaced, lengths, keep }) {
-    const found = new Set((tidy(text).match(TOKENS[spaced]) ?? []).map(groups).filter(all => all.length === lengths.length && all.every((part, i) => part.length === lengths[i])).map(all => all.slice(-keep).join("-")));
+    const found = new Set((tidy(text).match(TOKENS[spaced]) ?? []).map(groups).filter(all => all.length === lengths.length && all.every((part, i) => part.length === lengths[i] || (i > 0 && i === lengths.length - 1 && part.length >= 4 && Math.abs(part.length - lengths[i]) <= 2))).map(all => all.slice(-keep).join("-")));
     return found.size === 1 ? [...found][0] : null;
+  }
+
+  // The only account in a text, such as 12-600-123456 or 600-123456, as branch and number
+  function accountIn(text) {
+    const found = tidy(text).match(/(?<!\d)(?:\d{1,2} ?[-/] ?)?\d{3} ?[-/ ] ?\d{4,9}(?!\d)/g) ?? [];
+    return found.length === 1 ? groups(found[0]).slice(-2).join("-") : null;
   }
 
   // The ways to write a date. iso: yyyy-mm-dd
@@ -91,6 +97,7 @@ globalThis.BankPage ??= (() => {
   const innermost = list => list.filter(el => !list.some(other => other !== el && el.contains(other)));
   function find(step, { account, date }) {
     const seen = list => { const shown = list.filter(visible); return shown.length ? shown : list; };
+    if (step.split) return splitList(step).filter(el => hasAccount(textOf(el), account));
     if (step.pick) {
       const fits = el => (step.pick === "account" ? hasAccount(textOf(el), account) : textOf(el) === dateText(date, step.format));
       let found = [...all()].filter(el => el.localName === step.tag && roleOf(el) === step.role && visible(el) && fits(el));
@@ -225,7 +232,70 @@ globalThis.BankPage ??= (() => {
     return state() === step.want ? true : { error: "הבנק לא קיבל את הסימון של אחת התיבות." };
   }
 
+  // A report that was taught with "all the accounts" can also come down for one: the boxes beside it in the same list
+  const splitList = step => innermost([...all()].filter(el => el.localName === step.tag && visible(el) && accountIn(textOf(el)) && boxOf(el)));
+  const EVERY = /^\S*\s?(את )?כל החשבונות( ?\(?\d+\)?)?$/;
+  // Marks one account and nothing else. The bank remembers the marks of the last visit, so every other box is looked at too.
+  async function onlyThis(step, values) {
+    const wrong = { error: "לא הצלחנו לסמן בבנק רק את החשבון הזה, ולכן הקובץ לא הורד." };
+    const items = () => alike(step).filter(boxOf), mine = el => hasAccount(textOf(el), values.account);
+    const every = () => {
+      const found = step.split ? find({ do: "click", at: step.at }, values) : innermost([...all()].filter(el => visible(el) && EVERY.test(textOf(el)) && boxOf(el)));
+      return found.length === 1 ? found[0] : null;
+    };
+    const walk = async visit => {
+      const box = items().map(scroller).find(Boolean);
+      if (box) { box.scrollTop = 0; await pause(250); }
+      for (let i = 0; i < 400; i++) {
+        if (await visit() || !box || box.scrollTop + box.clientHeight >= box.scrollHeight - 2) return;
+        box.scrollTop += box.clientHeight * .8;
+        await pause(250);
+      }
+    };
+    for (let i = 0; i < 3; i++) {
+      const el = every();
+      if (!el || marked(boxOf(el)) === false) break;
+      el.click(); await pause(400);
+    }
+    if (!items().some(el => boxOf(el).matches("[type=radio],[role=radio]"))) await walk(async () => {
+      for (let i = 0; i < 100; i++) {
+        const el = items().find(other => !mine(other) && marked(boxOf(other)) !== false);
+        if (!el) return;
+        el.click(); await pause(150);
+      }
+    });
+    await walk(async () => {
+      const found = items().filter(mine);
+      if (found.length !== 1) return false;
+      if (marked(boxOf(found[0])) !== true) { found[0].click(); await pause(400); }
+      return true;
+    });
+    const on = new Set();
+    await walk(async () => { for (const el of items()) if (marked(boxOf(el)) !== false) on.add(mine(el)); });
+    const all = every();
+    return on.size === 1 && on.has(true) && !(all && marked(boxOf(all)) === true) ? true : wrong;
+  }
+  // The list may be closed under "choose an account". It is opened once in a while, and never when accounts are shown
+  let opened = 0;
+  function openList(step) {
+    if (splitList(step).length || Date.now() - opened < 4000) return;
+    const found = innermost([...all()].filter(el => visible(el) && /^בחר(ו|י|\/י)? חשבון( ספציפי)?$/.test(textOf(el))));
+    if (found.length !== 1) return;
+    opened = Date.now();
+    found[0].click();
+  }
+  // Its structure without names and numbers, for a repair when the accounts were not found
+  function listOutline(step) {
+    if (here() !== step.frame) return null;
+    const [el] = find({ do: "click", at: step.at }, {});
+    if (!el) return null;
+    let root = el;
+    for (let i = 0; i < 6 && up(root) && up(root) !== document.body && !root.matches("ul,[role=listbox]"); i++) root = up(root);
+    return outline(root, el);
+  }
+
   function act(step, { account, date }) {
+    if (step.split || step.box) return onlyThis(step, { account, date });
     if (step.want !== undefined) return mark(step, { account, date });
     if (step.do === "day") return pickDay(step, { account, date });
     const [el] = find(step, { account, date });
@@ -285,7 +355,7 @@ globalThis.BankPage ??= (() => {
     for (let at = up(el); at && at !== document.body; at = up(at)) if (at.scrollHeight > at.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
     return null;
   }
-  const alike = step => [...all()].filter(el => el.localName === step.tag && roleOf(el) === step.role && visible(el) && shape(el) === step.shape);
+  const alike = step => step.split ? splitList(step) : [...all()].filter(el => el.localName === step.tag && roleOf(el) === step.role && visible(el) && shape(el) === step.shape);
   function further(step) {
     const box = alike(step).map(scroller).find(Boolean);
     if (box) box.scrollTop = box.scrollTop + box.clientHeight >= box.scrollHeight - 2 ? 0 : box.scrollTop + box.clientHeight * .8;
@@ -293,8 +363,9 @@ globalThis.BankPage ??= (() => {
   // Every account in the list from which the user picked one. unread: lines whose account number was not recognized
   async function accounts(step, values) {
     if (here() !== step.frame) return null;
+    if (step.split) openList(step);
     const found = new Set(), unread = new Set();
-    const take = texts => { for (const text of texts) { const account = readAccount(text, step.form); if (account) found.add(account); else if (/\d/.test(text)) unread.add(text); } };
+    const take = texts => { for (const text of texts) { const account = step.split ? accountIn(text) : readAccount(text, step.form); if (account) found.add(account); else if (/\d/.test(text)) unread.add(text); } };
     if (step.do === "select") {
       const list = find(step, values);
       if (list.length !== 1) return null;
@@ -345,8 +416,9 @@ globalThis.BankPage ??= (() => {
   function look(step, values) {
     if (here() !== step.frame) return null;
     const count = find(step, values).length;
+    if (!count && step.split) openList(step);
     if (!count && step.pick === "account") further(step);
     return { count, sees: sees(values) };
   }
-  return { tidy, hasAccount, formatOf, partOf, MONTHS, describe, path, shape, textOf, roleOf, target, visible, sees, tables, here, look, act, formOf, accounts, calendarOf, outline, dayOf, isDay, openCalendar, afterPress, ROW, pressable };
+  return { tidy, hasAccount, formatOf, partOf, MONTHS, describe, path, shape, textOf, roleOf, target, visible, sees, tables, here, look, act, formOf, accounts, listOutline, calendarOf, outline, dayOf, isDay, openCalendar, afterPress, ROW, pressable };
 })();
