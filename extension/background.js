@@ -71,12 +71,12 @@ async function teach({ bank, report, title, account, date, whole }, siteTab) {
 }
 
 // What was recognized, without names, numbers or texts of the bank, so that the user can send it for a repair
-const trailOf = steps => steps.map((s, i) => [`${i + 1}. ${{ click: "לחיצה", type: "הקלדה", select: "בחירה ברשימה", enter: "Enter" }[s.do]}`, s.pick === "account" || s.value === "account" ? "חשבון" : s.pick === "date" || s.value === "date" ? `תאריך ${s.format}` : "",
-  s.every && "כל החשבונות", s.calendar && "יום בלוח שנה", s.tag ?? s.at?.tag, s.role || s.at?.role, s.numbers && `ספרות ${s.numbers}`, s.frame !== "top" && "במסגרת", s.sees?.account && "החשבון מוצג", s.sees?.date && "התאריך מוצג"].filter(Boolean).join(", "));
+const trailOf = steps => steps.map((s, i) => [`${i + 1}. ${{ click: "לחיצה", type: "הקלדה", select: "בחירה ברשימה", enter: "Enter", day: "תאריך בלוח השנה" }[s.do]}`, s.pick === "account" || s.value === "account" ? "חשבון" : s.pick === "date" || s.value === "date" ? `תאריך ${s.format}` : "",
+  s.every && "כל החשבונות", s.want === true && "לסמן", s.want === false && "להוריד סימון", s.every && s.want === undefined && "מצב הסימון לא ידוע", s.calendar && "יום בלוח שנה", s.tag ?? s.at?.tag, s.role || s.at?.role, s.numbers && `ספרות ${s.numbers}`, s.at && (["text", "id", "aria", "name", "title", "hint"].filter(k => s.at[k]).join("+") || "לפי מיקום"), s.soft && "לא חובה", s.frame !== "top" && "במסגרת", s.sees?.account && "החשבון מוצג", s.sees?.date && "התאריך מוצג"].filter(Boolean).join(", "));
 async function endTeaching(state, message) {
   const failed = `failed:${state.bank}:${state.report}`;
   if (message.ok) await chrome.storage.local.remove(failed);
-  else await chrome.storage.local.set({ [failed]: { text: message.error, trail: [...trailOf(state.steps), ...state.steps.filter(s => s.calendar).slice(-1).flatMap(s => ["", "מבנה לוח השנה:", ...s.outline])] } });
+  else await chrome.storage.local.set({ [failed]: { text: message.error, trail: [...trailOf(state.steps), ...state.steps.filter(s => s.calendar).slice(-1).flatMap(s => ["", "מבנה לוח השנה:", ...s.outline]), ...state.steps.filter(s => s.near).slice(-1).flatMap(s => ["", "מבנה התיבה:", ...s.near])] } });
   await chrome.storage.session.remove("teaching");
   await chrome.scripting.unregisterContentScripts().catch(() => {});
   chrome.tabs.sendMessage(state.tabId, { type: "teaching-over" }).catch(() => {});
@@ -101,17 +101,21 @@ const fileTaught = item => inTurn(async () => {
   if (!state) return;
   // Any file that comes soon after a press in the bank is the report
   if (item && Date.now() - state.last > 180000) return;
-  const { steps } = state, bad = text => endTeaching(state, { error: text });
+  // Several presses on one box: only how it was left matters
+  const steps = state.steps.filter((s, i, list) => !(s.want !== undefined && list.slice(i + 1).some(later => later.want !== undefined && JSON.stringify(later.at) === JSON.stringify(s.at)))), bad = text => endTeaching(state, { error: text });
   const chosen = steps.some(s => s.pick === "account" || s.value === "account"), whole = state.whole || (!chosen && steps.some(s => s.every));
   const picks = steps.filter(s => s.pick === "account" && !s.inner).length;
   if (!steps.length || !["click", "enter"].includes(steps.at(-1).do)) return bad("הקובץ ירד בלי לחיצה שהתוסף זיהה, ולכן הדוח לא נלמד.");
+  const last = steps.findLast(s => s.every);
+  if (whole && last && last.want === undefined && last.at.tag === "label") return bad("לא הצלחנו לקרוא אם \"כל החשבונות\" מסומן, ולכן הדוח לא נלמד. המבנה של התיבה נשמר כאן, כדי להוסיף תמיכה.");
+  if (whole && last?.want === false) return bad("בסוף הלימוד \"כל החשבונות\" לא היה מסומן, ולכן הדוח לא נלמד. לוחצים עליו עד שהוא מסומן.");
   if (!whole && !chosen) return bad("לא נראתה בחירה של החשבון, ולכן הדוח לא נלמד. צריך לבחור או להקליד את מספר החשבון בתוך הלימוד, גם אם הוא כבר מוצג. אם הקובץ כולל את כל החשבונות יחד, מסמנים את זה בחלון הלימוד.");
   if (picks > 1) return bad("החשבון נלחץ יותר מפעם אחת, ולכן הדוח לא נלמד. כדאי ללמד עם חשבון שונה מזה שמוצג בבנק כרגע.");
-  const dated = steps.some(s => s.pick === "date" || s.value === "date");
+  const dated = steps.some(s => s.pick === "date" || s.value === "date" || s.do === "day");
   const sees = whole ? { ...steps.at(-1).sees, account: false } : steps.at(-1).sees;
   if (steps.some(s => s.calendar)) return bad("התאריך נבחר מלוח שנה, והתוסף עוד לא יודע לבחור בו תאריך אחר. המבנה של הלוח נשמר כאן, כדי להוסיף תמיכה.");
   if (!item) return bad("כרום לא דיווח על קובץ שירד מהבנק, ולכן הדוח לא נלמד. זה קורה כשהקובץ נפתח בלשונית או נשמר דרך חלון ההדפסה. מה קרה אצלכם?");
-  await chrome.storage.local.set({ [key(state.bank, state.report)]: { source: sourceOf(item), whole, start: state.start, steps: steps.map(({ sees: _, numbers, every, ...s }) => s), sees, dated, on: today() } });
+  await chrome.storage.local.set({ [key(state.bank, state.report)]: { source: sourceOf(item), whole, start: state.start, steps: steps.map(({ sees: _, numbers, every, near, ...s }) => s), sees, dated, on: today() } });
   await endTeaching(state, { ok: true, dated, checked: whole || sees.account, whole, listed: Boolean(firstAccount(steps)?.form) });
 });
 chrome.tabs.onRemoved.addListener(tabId => inTurn(async () => {
@@ -182,7 +186,7 @@ async function checkTab(tabId, bank) {
 }
 
 async function locate(tabId, step, values, bank, needs) {
-  const until = Date.now() + FIND;
+  const until = Date.now() + (step.soft ? 3000 : FIND);
   let most = 0, unseen = false;
   while (Date.now() < until) {
     const tab = await checkTab(tabId, bank);
@@ -199,7 +203,7 @@ async function locate(tabId, step, values, bank, needs) {
     await wait(POLL);
   }
   if (unseen) throw new Problem("לפני ההורדה הבנק לא הציג את החשבון או את התאריך שביקשתם, ולכן הקובץ לא הורד.");
-  const what = step.pick === "account" ? "החשבון" : step.at?.text ? `"${step.at.text}"` : "השדה או הכפתור";
+  const what = step.pick === "account" ? "החשבון" : step.do === "day" ? "לוח השנה" : step.at?.text ? `"${step.at.text}"` : "השדה או הכפתור";
   throw new Problem(most > 1 ? `${what} מופיע במסך יותר מפעם אחת, והתוסף לא מנחש.` : `${what} לא נמצא במסך של הבנק.${step.pick === "account" ? " בודקים את המספר." : " אם הבנק שינה את המסך, מלמדים את הדוח מחדש."}`);
 }
 
@@ -216,7 +220,13 @@ async function runJob(job, tabId, siteTab) {
   for (const [i, step] of taught.steps.entries()) {
     const last = i === taught.steps.length - 1;
     await wait(step.wait);
-    const frame = await locate(tabId, step, values, job.bank, last && taught.sees);
+    let frame;
+    try { frame = await locate(tabId, step, values, job.bank, last && taught.sees); }
+    catch (e) {
+      if (step.soft && !last && e instanceof Problem && !e.fatal && !stopping) continue;
+      if (e instanceof Problem && !e.fatal && !stopping) e.message = `שלב ${i + 1} מתוך ${taught.steps.length}: ${e.message}`;
+      throw e;
+    }
     if (last) {
       tables = (await inPage(tabId, () => BankPage.tables(), []).catch(() => [])).flatMap(r => r.result);
       const [y, m, d] = job.date.split("-");
@@ -224,6 +234,7 @@ async function runJob(job, tabId, siteTab) {
       expected = { bank: job.bank, source: taught.source, name: `${FOLDER}/${clean(`${BANKS[job.bank].name} ${job.account} ${job.title} ${d}-${m}-${y}`)}` };
     }
     const [done] = await inPage(tabId, (s, v) => BankPage.act(s, v), [step, values], [frame]).catch(e => { if (last) return [{ result: true }]; throw e; });
+    if (done?.result?.error) throw new Problem(done.result.error);
     if (!done?.result) throw new Problem(step.value === "date" ? "הבנק לא קיבל את התאריך." : "הבנק לא קיבל את מספר החשבון או את הבחירה.");
   }
   const until = Date.now() + FILE;
@@ -251,9 +262,11 @@ async function listAccounts(job, tabId) {
   if (!await restart(tabId, taught.start)) throw new Problem("הדף של הבנק לא נטען.");
   for (const before of taught.steps.slice(0, taught.steps.indexOf(step))) {
     await wait(before.wait);
-    const frame = await locate(tabId, before, values, job.bank);
+    let frame;
+    try { frame = await locate(tabId, before, values, job.bank); }
+    catch (e) { if (before.soft && !e.fatal && !stopping) continue; throw e; }
     const [done] = await inPage(tabId, (s, v) => BankPage.act(s, v), [before, values], [frame]);
-    if (!done?.result) throw new Problem("הבנק לא קיבל את אחת הבחירות שלפני רשימת החשבונות.");
+    if (!done?.result || done.result.error) throw new Problem("הבנק לא קיבל את אחת הבחירות שלפני רשימת החשבונות.");
   }
   await wait(step.wait);
   const until = Date.now() + FIND;

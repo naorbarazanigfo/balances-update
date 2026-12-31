@@ -99,6 +99,10 @@ globalThis.BankPage ??= (() => {
       if (!step.inner || found.length !== 1) return found;
       return [...all(found[0])].filter(el => path(el, found[0]) === step.inner);
     }
+    if (step.do === "day") {
+      const found = [...all()].filter(el => el.localName === "ngb-datepicker" && visible(el));
+      return found.length > 1 ? found.filter(el => path(el) === step.path) : found;
+    }
     const { at } = step, keys = Object.keys(KEYS).filter(key => at[key]);
     let found = seen([...all()].filter(el => el.localName === at.tag && roleOf(el) === at.role && keys.every(key => KEYS[key](el) === at[key])));
     if (found.length > 1 || !keys.length) found = found.filter(el => path(el) === at.path);
@@ -127,9 +131,75 @@ globalThis.BankPage ??= (() => {
   }
 
   const pressable = "button,a,input,select,textarea,label,option,[role=button],[role=link],[role=tab],[role=option],[role=menuitem],[role=treeitem],[onclick]";
-  const target = el => el.closest(pressable) ?? el;
+  // A press inside a long line of a list, such as one that holds a calendar, is repeated at its own place and not on the whole line
+  const target = el => { const found = el.closest(pressable); return !found || (found !== el && textOf(found).length > 60) ? el : found; };
+
+  // The calendar of ng-bootstrap: a list of months, a list of years, and the whole date written on every day
+  const pause = ms => new Promise(done => setTimeout(done, ms));
+  const dayOf = el => { const cell = el.closest(".ngb-dp-day"); return cell && cell.closest("ngb-datepicker") ? tidy(cell.getAttribute("aria-label")) : null; };
+  const isDay = (label, iso) => ["d/m/yyyy", "dd/mm/yyyy", "d.m.yyyy", "dd.mm.yyyy"].some(format => label === dateText(iso, format));
+  async function pickDay(step, values) {
+    const [y, m] = values.date.split("-"), month = MONTHS[+m - 1], none = { error: "לוח השנה של הבנק לא מאפשר לבחור את התאריך הזה." };
+    const choose = async (of, fits) => {
+      const [picker] = find(step, values), list = picker && [...picker.querySelectorAll("select")].find(of);
+      const found = list ? [...list.options].filter(fits) : [];
+      if (found.length !== 1 || found[0].disabled) return false;
+      if (list.value !== found[0].value) { list.value = found[0].value; list.dispatchEvent(new Event("change", { bubbles: true })); await pause(400); }
+      return true;
+    };
+    const years = list => [...list.options].every(option => /^\d{4}$/.test(tidy(option.text)));
+    // The year first, because the months that are offered depend on it
+    if (!await choose(years, option => tidy(option.text) === y)) return none;
+    if (!await choose(list => !years(list), option => [tidy(option.text), tidy(option.getAttribute("aria-label"))].includes(month))) return none;
+    for (let i = 0; i < 10; i++, await pause(200)) {
+      const [picker] = find(step, values);
+      const cells = picker ? [...picker.querySelectorAll(".ngb-dp-day")].filter(cell => isDay(tidy(cell.getAttribute("aria-label")), values.date) && visible(cell)) : [];
+      if (cells.length !== 1) continue;
+      if (cells[0].matches(".disabled,[aria-disabled=true]") || cells[0].querySelector(".disabled,.text-muted")) return none;
+      const target = cells[0].firstElementChild ?? cells[0];
+      for (const type of ["mousedown", "mouseup"]) target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      target.click();
+      return true;
+    }
+    return none;
+  }
+
+  // A box to mark. The bank may remember it from the last visit, so what is kept is how it should be, and not that it was pressed
+  const BOX = "input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch]";
+  function boxOf(el) {
+    if (el.matches(BOX)) return el;
+    if (el.control?.matches(BOX)) return el.control;
+    const inside = [...all(el)].filter(node => node.matches(BOX));
+    if (inside.length) return inside.length === 1 ? inside[0] : null;
+    const near = el.parentElement ? [...all(el.parentElement)].filter(node => node.matches(BOX)) : [];
+    return el.localName === "label" && near.length === 1 ? near[0] : null;
+  }
+  function marked(box) {
+    if (box.matches("input")) return box.indeterminate ? "mixed" : box.checked;
+    const value = box.getAttribute("aria-checked");
+    return value === "true" ? true : value === "false" ? false : value === "mixed" ? "mixed" : null;
+  }
+  // How the box will be after the press that is now happening
+  function afterPress(el) {
+    const box = boxOf(el), now = box ? marked(box) : null;
+    if (now === null) return undefined;
+    return box.matches("[type=radio],[role=radio]") || now === "mixed" ? true : !now;
+  }
+  async function mark(step, values) {
+    const state = () => { const [el] = find(step, values), box = el && boxOf(el); return box ? marked(box) : null; };
+    for (let i = 0; i < 3; i++) {
+      const now = state();
+      if (now === null) return { error: "אי אפשר לדעת אם התיבה בבנק מסומנת, ולכן לא המשכנו." };
+      if (now === step.want) return true;
+      find(step, values)[0].click();
+      await pause(400);
+    }
+    return state() === step.want ? true : { error: "הבנק לא קיבל את הסימון של אחת התיבות." };
+  }
 
   function act(step, { account, date }) {
+    if (step.want !== undefined) return mark(step, { account, date });
+    if (step.do === "day") return pickDay(step, { account, date });
     const [el] = find(step, { account, date });
     el.scrollIntoView({ block: "center" });
     const send = (type, Kind = Event, more = {}) => el.dispatchEvent(new Kind(type, { bubbles: true, composed: true, cancelable: true, ...more }));
@@ -202,13 +272,13 @@ globalThis.BankPage ??= (() => {
       if (list.length !== 1) return null;
       take([...list[0].options].map(option => option.text));
     } else {
-      const box = alike(step).map(scroller).find(Boolean), pause = () => new Promise(done => setTimeout(done, 250));
-      if (box) { box.scrollTop = 0; await pause(); }
+      const box = alike(step).map(scroller).find(Boolean);
+      if (box) { box.scrollTop = 0; await pause(250); }
       for (let i = 0; i < 400; i++) {
         take(alike(step).map(textOf));
         if (!box || box.scrollTop + box.clientHeight >= box.scrollHeight - 2) break;
         box.scrollTop += box.clientHeight * .8;
-        await pause();
+        await pause(250);
       }
       if (box) box.scrollTop = 0;
     }
@@ -225,7 +295,7 @@ globalThis.BankPage ??= (() => {
   }
   // Its structure, for writing support for it. Any text that is not a day, a year, a month or a day's name is hidden.
   function outline(root, chosen) {
-    const lines = [], words = new Set([...MONTHS, ..."ראשון שני שלישי רביעי חמישי שישי שבת א ב ג ד ה ו ש א' ב' ג' ד' ה' ו' ש' הבא הקודם חודש שנה".split(" ")]);
+    const lines = [], words = new Set([...MONTHS, ..."ראשון שני שלישי רביעי חמישי שישי שבת א ב ג ד ה ו ש א' ב' ג' ד' ה' ו' ש' הבא הקודם חודש שנה כל החשבונות בחר חשבון".split(" ")]);
     const hide = text => tidy(text).slice(0, 40).split(" ").map(w => (words.has(w) || /^(\d{1,2}|20\d\d|\d{1,2}[/.-]\d{1,2}([/.-](20)?\d\d)?)$/.test(w) ? w : w.replace(/\p{L}/gu, "x").replace(/\d/g, "9"))).join(" ");
     const sign = el => [el.localName, el.getAttribute("role"), (el.getAttribute("class") ?? "").split(/\s+/).slice(0, 4).join("."), el.getAttribute("type")].filter(Boolean).join(" ");
     (function walk(el, depth) {
@@ -250,5 +320,5 @@ globalThis.BankPage ??= (() => {
     if (!count && step.pick === "account") further(step);
     return { count, sees: sees(values) };
   }
-  return { tidy, hasAccount, formatOf, partOf, MONTHS, describe, path, shape, textOf, roleOf, target, visible, sees, tables, here, look, act, formOf, accounts, calendarOf, outline, ROW };
+  return { tidy, hasAccount, formatOf, partOf, MONTHS, describe, path, shape, textOf, roleOf, target, visible, sees, tables, here, look, act, formOf, accounts, calendarOf, outline, dayOf, isDay, afterPress, ROW, pressable };
 })();

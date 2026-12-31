@@ -43,6 +43,7 @@
     const el = real(e);
     if (!el) return;
     if (!el.matches("select")) return flush();
+    if (el.closest("ngb-datepicker")) return;
     const text = P.tidy(el.selectedOptions[0]?.text), at = P.describe(el), format = P.formatOf(text, date) ?? P.partOf(text, date);
     if (P.hasAccount(text, account)) return send({ do: "select", at, value: "account", form: P.formOf(text, account) });
     if (format === "unclear") return refuse("היום והחודש בתאריך שבחרתם זהים, ואי אפשר לדעת מה נבחר. צריך ללמד עם תאריך אחר.");
@@ -61,6 +62,10 @@
     if (!inner) return;
     flush();
     if (!on) return;
+    // The known calendar. Moving between its months is not kept, because the month is chosen by the date
+    const picker = inner.closest("ngb-datepicker"), day = P.dayOf(inner);
+    if (picker && day !== null) return P.isDay(day, date) ? send({ do: "day", tag: "ngb-datepicker", path: P.path(picker) }) : refuse("נבחר בלוח השנה תאריך שונה מזה שנכתב באתר, ולכן הלימוד נעצר.");
+    if (inner.closest("ngb-datepicker-navigation,.ngb-dp-header")) return;
     // A day in a calendar may sit inside a line of a list, so it is looked for first
     if (/^\d{1,2}$/.test(P.textOf(inner))) {
       const calendar = P.calendarOf(inner);
@@ -81,7 +86,10 @@
     // A press inside the line of the account: the name of the client, or a small button
     const row = el.closest(P.ROW);
     if (!opens && row && row !== el && P.hasAccount(P.textOf(row), account)) return send({ do: "click", pick: "account", tag: row.localName, role: P.roleOf(row), shape: P.shape(row), form: P.formOf(P.textOf(row), account), inner: P.path(el, row) });
-    send({ do: "click", at: P.describe(el), numbers, every: /^\S*\s?(את )?כל החשבונות( ?\(?\d+\)?)?$/.test(text) });
+    // A press on an empty place only closes what is open, so a run goes on without it when the place is not found
+    const soft = !el.closest(P.pressable) && Boolean(el.firstElementChild);
+    const every = /^\S*\s?(את )?כל החשבונות( ?\(?\d+\)?)?$/.test(text), want = P.afterPress(el);
+    send({ do: "click", at: P.describe(el), numbers, soft, want, every, near: every && want === undefined ? P.outline(el.parentElement ?? el, el) : undefined });
   }, true);
 
   chrome.runtime.onMessage.addListener(message => { if (message.type === "teaching-over") { on = false; bar?.remove(); globalThis.bankRecorder = false; } });

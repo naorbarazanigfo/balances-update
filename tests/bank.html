@@ -48,6 +48,34 @@ function wholeReport() {
   $("file").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([`<html><meta charset="utf-8"><table><tr><td colspan="3">ריכוז יתרות נכון ל-${$("day").value}</td></tr><tr><th>חשבון</th><th>מטבע</th><th>יתרה</th></tr>${Object.entries(ACCOUNTS).map(([n, sum]) => `<tr><td>${n}</td><td>ILS</td><td>${sum.toLocaleString("en")}.75</td></tr>`).join("")}</table></html>`])); a.download = "all.xls"; a.click(); };
 }
 if (location.pathname === "/whole") wholeReport();
+else if (location.pathname === "/ngb") {
+  // The structure of the calendar of Hapoalim: ng-bootstrap, inside a line of a list, drawn again after every change
+  wholeReport();
+  const MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"], field = document.getElementById("day");
+  field.readOnly = true;
+  view.insertAdjacentHTML("afterbegin", `<button role="combobox" id="who">חשבון</button><ul role="listbox" id="whos" hidden><li><input type="checkbox" id="every-box"><label id="every" for="every-box">כל החשבונות</label></li></ul>
+    <button role="combobox" id="when">מועד</button><ul role="listbox" id="whens" hidden><li role="option"><div id="open-cal">תאריך אחר</div><ngb-datepicker class="dropdown-menu show" style="display:block"></ngb-datepicker><div><button id="ok">אישור</button><button>ניקוי</button></div></li></ul>`);
+  const $ = id => document.getElementById(id), picker = document.querySelector("ngb-datepicker");
+  let year = 2026, month = 12;
+  // The bank remembers the mark from the last visit
+  const box = $("every-box"); box.checked = localStorage.all !== "0";
+  $("who").onclick = () => { $("whos").hidden = !$("whos").hidden; }; $("when").onclick = () => { $("whens").hidden = !$("whens").hidden; };
+  box.onchange = () => { localStorage.all = box.checked ? "1" : "0"; };
+  const paint = () => {
+    const first = new Date(year, month - 1, 1), start = new Date(year, month - 1, 1 - first.getDay());
+    const days = Array.from({ length: 42 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+    picker.innerHTML = `<div class="ngb-dp-header"><ngb-datepicker-navigation><div class="ngb-dp-arrow ngb-dp-arrow-prev"><button class="ngb-dp-arrow-btn" type="button" aria-label="Previous month"><span class="ngb-dp-navigation-chevron">&lt;</span></button></div>
+      <select class="form-select">${MONTHS.map((name, i) => `<option value="${i + 1}" aria-label="${name}" ${i + 1 === month ? "selected" : ""}>${name}</option>`).join("")}</select><select class="form-select">${[2025, 2026].map(y => `<option value="${y}" ${y === year ? "selected" : ""}>${y}</option>`).join("")}</select></ngb-datepicker-navigation></div>
+      <div class="ngb-dp-months"><ngb-datepicker-month role="grid">${days.map(d => `<div role="gridcell" class="ngb-dp-day" style="display:inline-block;width:40px" aria-label="${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}"><div class="rb-day"><span class="day">${d.getDate()}</span></div></div>`).join("")}</ngb-datepicker-month></div>`;
+    const [months, years] = picker.querySelectorAll("select"), later = () => setTimeout(paint, 120);
+    months.onchange = () => { month = +months.value; later(); }; years.onchange = () => { year = +years.value; later(); };
+    picker.querySelector(".ngb-dp-arrow-btn").onclick = () => { month--; if (!month) { month = 12; year--; } later(); };
+    for (const cell of picker.querySelectorAll(".ngb-dp-day")) cell.onclick = () => { picker.dataset.day = cell.getAttribute("aria-label").split("/").map(x => x.padStart(2, "0")).join("/"); };
+  };
+  paint();
+  $("ok").onclick = () => { field.value = picker.dataset.day; $("whens").hidden = true; };
+  $("show").addEventListener("click", () => { if (!box.checked) $("file").remove(); });
+}
 else if (location.pathname === "/calendar") {
   wholeReport();
   document.getElementById("view").insertAdjacentHTML("afterbegin", `<ul role="listbox"><li role="option" id="every">כל החשבונות</li><li role="option"><div class="cal"><div class="cal-head"><button aria-label="הקודם">&lt;</button><b>דצמבר 2025</b><i>לקוח סודי 777</i></div><div class="cal-days">${Array.from({ length: 31 }, (_, i) => `<span class="day">${i + 1}</span>`).join("")}</div></div></li></ul>`);

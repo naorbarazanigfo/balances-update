@@ -12,7 +12,7 @@ OPENSSL = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
 SITE = "https://naorbarazanigfo.github.io/balances-update/"
 BANK = "https://biz2.bankhapoalim.co.il/home"
 args = sys.argv[1:]
-only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "no_file", "whole_report", "calendar", "unknown_account", "signed_out") else None
+only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "no_file", "whole_report", "calendar", "bank_calendar", "unknown_account", "signed_out") else None
 shots = Path(args[0]) if args else None
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -235,6 +235,38 @@ def test_calendar(folder, chrome, site, bank):
             trail = "\n".join(site.js("failed.balances.trail"))
             assert "כל החשבונות" in trail and "דצמבר 2025" in trail and "<--" in trail and "סודי" not in trail and "777" not in trail and not site.js("taught.balances"), trail
     site.wait("taught.balances?.whole && taught.balances.dated && !failed.balances")
+
+def test_bank_calendar(folder, chrome, site, bank):
+    bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/ngb"); bank.wait("location.pathname === '/ngb' && document.readyState === 'complete'")
+    def start():
+        site.wait("!learning && document.querySelector('.report button').textContent !== 'ביטול הלימוד'")
+        site.click("document.querySelector('.report button')")
+        site.js("document.getElementById('teach-whole').checked || document.getElementById('teach-whole').click(); document.getElementById('teach-date').value = '2026-11-30'"); site.click("document.querySelector('#teach .primary')")
+        site.wait("!document.getElementById('teach').open")
+        for find in ("#who", "#every", "#every", "#who", "#when", "#open-cal", ".ngb-dp-arrow-btn"): bank.click(f"document.querySelector('{find}')")
+        time.sleep(.3)
+    # The mark is on already, so one press takes it off, and that is refused
+    site.click("document.querySelector('.report button')")
+    site.js("document.getElementById('teach-whole').click(); document.getElementById('teach-date').value = '2026-11-30'"); site.click("document.querySelector('#teach .primary')")
+    site.wait("!document.getElementById('teach').open")
+    bank.click("document.getElementById('who')"); bank.click("document.getElementById('every')"); bank.click("document.getElementById('file')")
+    site.wait("failed.balances?.text.includes('לא היה מסומן')"); bank.js("localStorage.all = '1'")
+    start(); bank.click("document.querySelector('[aria-label=\"29/11/2026\"] .rb-day')")
+    site.wait(f"{STATUS}.includes('תאריך שונה')")
+    start()
+    bank.click("document.querySelector('[aria-label=\"30/11/2026\"] .rb-day')"); bank.click("document.getElementById('ok')")
+    bank.click("document.getElementById('show')"); bank.click("document.getElementById('file')")
+    site.wait("taught.balances?.whole && taught.balances.dated")
+    site.js("rows = ['2025-02-28', '2026-12-01', '2024-06-30'].map(emptyRow); for (const r of rows) r.want.portfolio = false; draw(); document.getElementById('run').click()")
+    site.wait("running"); site.wait("!running", 45)
+    files = {p.name: p.read_text("utf-8") for p in (folder / "downloads/דוחות בנקים").iterdir()}
+    assert sorted(files) == [f"פועלים כל החשבונות ריכוז יתרות {d}.xls" for d in ("01-12-2026", "28-02-2025")], [list(files), site.js(STATUS)]
+    assert "01/12/2026" in files["פועלים כל החשבונות ריכוז יתרות 01-12-2026.xls"] and "28/02/2025" in files["פועלים כל החשבונות ריכוז יתרות 28-02-2025.xls"], files
+    assert "לא מאפשר לבחור את התאריך" in site.js(STATUS), site.js(STATUS)
+    bank.js("localStorage.all = '0'") # and now it is off
+    site.js("rows = [emptyRow('2025-03-31')]; rows[0].want.portfolio = false; draw(); document.getElementById('run').click()")
+    site.wait("running"); site.wait("!running", 30)
+    assert site.js("rows[0].state.balances.state") == "saved" and bank.js("localStorage.all") == "1", site.js(STATUS)
 
 def load_all(site):
     site.js("document.getElementById('all-date').value = '2025-11-30'; document.getElementById('all').click()")
