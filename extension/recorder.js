@@ -82,9 +82,10 @@
   const show = () => {
     bar = document.createElement("div");
     const root = bar.attachShadow({ mode: "closed" });
-    root.innerHTML = `<style>div{position:fixed;z-index:2147483647;bottom:16px;left:50%;transform:translateX(-50%);display:flex;gap:12px;align-items:center;max-width:92vw;padding:10px 16px;direction:rtl;font:15px/1.4 "Segoe UI",Arial,sans-serif;color:#fff;background:#18181c;border:2px solid #d4181f;border-radius:6px;box-shadow:0 6px 24px rgb(0 0 0/.4)}button{font:inherit;padding:4px 12px;color:#fff;background:#3b3c42;border:1px solid #77797f;border-radius:4px;cursor:pointer}</style><div role="status"><span></span><button type="button">ביטול</button></div>`;
-    root.querySelector("span").textContent = `התוסף לומד: ${title}. בוחרים את חשבון ${account}, מקלידים את התאריך ומורידים את הקובץ.`;
-    root.querySelector("button").addEventListener("click", () => refuse("הלימוד בוטל."));
+    root.innerHTML = `<style>div{position:fixed;z-index:2147483647;bottom:16px;left:50%;transform:translateX(-50%);display:flex;gap:12px;align-items:center;max-width:92vw;padding:10px 16px;direction:rtl;font:15px/1.4 "Segoe UI",Arial,sans-serif;color:#fff;background:#18181c;border:2px solid #d4181f;border-radius:6px;box-shadow:0 6px 24px rgb(0 0 0/.4)}button{font:inherit;padding:4px 12px;color:#fff;background:#3b3c42;border:1px solid #77797f;border-radius:4px;cursor:pointer}</style><div role="status"><span></span><button type="button" id="came">הקובץ ירד</button><button type="button" id="cancel">ביטול</button></div>`;
+    root.querySelector("span").textContent = `התוסף לומד: ${title}. בוחרים את חשבון ${account}, מקלידים את התאריך ומורידים את הקובץ. הלימוד אמור להסתיים לבד.`;
+    root.querySelector("#came").addEventListener("click", () => chrome.runtime.sendMessage({ type: "came" }).catch(() => {}));
+    root.querySelector("#cancel").addEventListener("click", () => refuse("הלימוד בוטל."));
     document.documentElement.append(bar);
   };
   if (document.body) show(); else addEventListener("DOMContentLoaded", show, { once: true });

@@ -12,7 +12,7 @@ OPENSSL = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
 SITE = "https://naorbarazanigfo.github.io/balances-update/"
 BANK = "https://biz2.bankhapoalim.co.il/home"
 args = sys.argv[1:]
-only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "unknown_account", "signed_out") else None
+only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "no_file", "unknown_account", "signed_out") else None
 shots = Path(args[0]) if args else None
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -21,6 +21,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = urlsplit(path).path
         if "github.io" not in self.headers.get("Host", ""): return str(root / "tests/bank.html")
         return str(root / "docs" / (path.removeprefix("/balances-update/") or "index.html"))
+
+    def do_GET(self):
+        if not self.path.startswith("/attachment"): return super().do_GET()
+        from urllib.parse import unquote
+        body = unquote(self.path.split("?", 1)[1]).encode()
+        self.send_response(200)
+        for name, value in (("Content-Disposition", 'attachment; filename="report.xls"'), ("Content-Type", "application/vnd.ms-excel"), ("Content-Length", str(len(body)))): self.send_header(name, value)
+        self.end_headers(); self.wfile.write(body)
 
 class Chrome:
     def __init__(self, folder, port):
@@ -172,6 +180,22 @@ def test_folder(folder, chrome, site, bank):
     assert len(book) == 1 and saved == {"פועלים 600-111111 ריכוז יתרות 30-11-2025.xls": "12-600-111111|30/11/2025", "פועלים 333333 ריכוז יתרות 15-10-2025.xls": "12-601-333333|15/10/2025", book[0]: ""}, [saved, site.js(STATUS)]
     assert not [p for p in (folder / "downloads/דוחות בנקים").rglob("*") if p.is_file()], [[p.name for p in (folder / "downloads").rglob("*")], site.js("rows.map(r => r.state.balances)")]
 
+def test_file_from_elsewhere(folder, chrome, site, bank):
+    bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/far"); bank.wait("location.pathname === '/far' && document.readyState === 'complete'")
+    download(folder, site, bank, "balances", "ריכוז יתרות", "document")
+
+def test_no_file(folder, chrome, site, bank):
+    bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/none"); bank.wait("location.pathname === '/none' && document.readyState === 'complete'")
+    teach(site, bank, 0, "document"); time.sleep(1); bank.shot("bar")
+    assert site.js("learning?.report") == "balances"
+    # The bar is closed to scripts, so its button is found by its place
+    size = bank.js("[innerWidth, innerHeight]"); reached = False
+    for x in range(int(size[0] / 2), int(size[0] / 2) - 460, -25): # from the text to the first button
+        for kind in ("mousePressed", "mouseReleased"): bank.go("Input.dispatchMouseEvent", type=kind, x=x, y=size[1] - 40, button="left", clickCount=1)
+        time.sleep(.3)
+        if site.js("!learning"): reached = True; break
+    assert reached and "לא דיווח" in site.js(STATUS), site.js(STATUS)
+
 def load_all(site):
     site.js("document.getElementById('all-date').value = '2025-11-30'; document.getElementById('all').click()")
     site.wait("running"); site.wait("!running", 40)
@@ -237,17 +261,17 @@ class Server(http.server.ThreadingHTTPServer):
     def handle_error(self, *args): pass # Chrome drops connections when it is closed
 
 TESTS = {name[5:]: value for name, value in list(globals().items()) if name.startswith("test_")}
-if not only: # every test in a process and a Chrome of its own, at the same time
-    begun = [(name, subprocess.Popen([sys.executable, __file__, name, *sys.argv[1:2]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})) for name in TESTS]
-    bad, end = 0, time.time() + 80
-    for name, process in begun:
-        try: text = process.communicate(timeout=max(1, end - time.time()))[0]
+if not only: # every test in a process and a Chrome of its own, six at a time
+    from concurrent.futures import ThreadPoolExecutor
+    def alone(name):
+        process = subprocess.Popen([sys.executable, __file__, name, *sys.argv[1:2]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
+        try: text = process.communicate(timeout=60)[0]
         except subprocess.TimeoutExpired:
             subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True) # with its Chrome
-            text = "stopped after 80 seconds\n" + process.communicate()[0]
-        bad += process.returncode != 0
+            text = "stopped after 60 seconds\n" + process.communicate()[0]
         print("FAIL" if process.returncode else "ok  ", name, "\n" + text if process.returncode else "", flush=True)
-    sys.exit(bad > 0)
+        return process.returncode
+    with ThreadPoolExecutor(6) as pool: sys.exit(any(list(pool.map(alone, TESTS))))
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     temp = Path(temp)

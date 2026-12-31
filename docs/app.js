@@ -39,8 +39,10 @@ async function refresh() {
   const at = bank, answer = await ask("status", { bank: at.id });
   if (at !== bank || answer.error) return;
   ({ taught, connected } = answer);
+  if (answer.teaching !== undefined) learning = answer.teaching;
   drawSide();
 }
+let first = true;
 async function connect() {
   const answer = await ask("hello", {}, 5000);
   extension = answer.version ?? null;
@@ -48,11 +50,13 @@ async function connect() {
   const old = extension && extension !== LATEST;
   $("extension-state").textContent = !extension ? "התוסף לא מותקן. בלעדיו אי אפשר להוריד." : old ? `מותקנת גרסה ${extension}, ויש גרסה ${LATEST}. צריך לעדכן.` : `מותקן, גרסה ${extension}.`;
   $("extension-state").className = !extension || old ? "warn" : "";
-  $("how-install").open = !extension;
+  if (extension || first) $("how-install").open = !extension;
+  first = false;
   $("manage").hidden = !extension;
   refresh();
+  if (!extension) setTimeout(connect, 3000);
 }
-addEventListener("focus", () => (extension ? refresh() : connect()));
+addEventListener("focus", () => { if (extension) refresh(); });
 
 // ---- The table
 const isoDay = d => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");

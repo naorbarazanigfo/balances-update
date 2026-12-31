@@ -88,9 +88,13 @@ const addStep = step => inTurn(async () => {
   await chrome.storage.session.set({ teaching: state });
 });
 
-const fileTaught = () => inTurn(async () => {
+// Where a file came from: the bank may keep its files at another address
+const sourceOf = item => { try { const url = new URL((item.finalUrl || item.url).replace(/^blob:/, "")); return url.protocol + url.hostname; } catch { return ""; } };
+const fileTaught = item => inTurn(async () => {
   const state = await teaching();
   if (!state) return;
+  // Any file that comes soon after a press in the bank is the report
+  if (item && Date.now() - state.last > 180000) return;
   const { steps } = state, bad = text => endTeaching(state, { error: text });
   const picks = steps.filter(s => s.pick === "account" && !s.inner).length;
   if (!steps.length || !["click", "enter"].includes(steps.at(-1).do)) return bad("הקובץ ירד בלי לחיצה שהתוסף זיהה, ולכן הדוח לא נלמד.");
@@ -98,7 +102,8 @@ const fileTaught = () => inTurn(async () => {
   if (picks > 1) return bad("החשבון נלחץ יותר מפעם אחת, ולכן הדוח לא נלמד. כדאי ללמד עם חשבון שונה מזה שמוצג בבנק כרגע.");
   const dated = steps.some(s => s.pick === "date" || s.value === "date");
   const { sees } = steps.at(-1);
-  await chrome.storage.local.set({ [key(state.bank, state.report)]: { start: state.start, steps: steps.map(({ sees: _, ...s }) => s), sees, dated, on: today() } });
+  if (!item) return bad("כרום לא דיווח על קובץ שירד מהבנק, ולכן הדוח לא נלמד. זה קורה כשהקובץ נפתח בלשונית או נשמר דרך חלון ההדפסה. מה קרה אצלכם?");
+  await chrome.storage.local.set({ [key(state.bank, state.report)]: { source: sourceOf(item), start: state.start, steps: steps.map(({ sees: _, ...s }) => s), sees, dated, on: today() } });
   await endTeaching(state, { ok: true, dated, checked: sees.account, listed: Boolean(firstAccount(steps)?.form) });
 });
 chrome.tabs.onRemoved.addListener(tabId => inTurn(async () => {
@@ -205,7 +210,7 @@ async function runJob(job, tabId, siteTab) {
       tables = (await inPage(tabId, () => BankPage.tables(), []).catch(() => [])).flatMap(r => r.result);
       const [y, m, d] = job.date.split("-");
       if (job.folder) await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: "MAIN", func: watchFiles }).catch(() => {});
-      expected = { bank: job.bank, name: `${FOLDER}/${clean(`${BANKS[job.bank].name} ${job.account} ${job.title} ${d}-${m}-${y}`)}` };
+      expected = { bank: job.bank, source: taught.source, name: `${FOLDER}/${clean(`${BANKS[job.bank].name} ${job.account} ${job.title} ${d}-${m}-${y}`)}` };
     }
     const [done] = await inPage(tabId, (s, v) => BankPage.act(s, v), [step, values], [frame]).catch(e => { if (last) return [{ result: true }]; throw e; });
     if (!done?.result) throw new Problem(step.value === "date" ? "הבנק לא קיבל את התאריך." : "הבנק לא קיבל את מספר החשבון או את הבחירה.");
@@ -296,16 +301,15 @@ async function run(jobs, siteTab) {
 // The bank's file gets a name with the account, the report and the date
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   const from = bank => [item.url, item.finalUrl, item.referrer].some(url => url && ofBank(url, bank)) || item.url.startsWith("data:");
-  if (item.byExtensionId) return false;
-  if (expected && expected.id == null && from(expected.bank)) {
+  if (expected && expected.id == null && (from(expected.bank) || sourceOf(item) === expected.source)) {
     expected.id = item.id;
     const ending = item.filename.match(/\.[a-z0-9]{1,5}$/i)?.[0] ?? "";
     suggest({ filename: expected.name + ending, conflictAction: "uniquify" });
     return false;
   }
-  if (!running && Object.keys(BANKS).some(from)) setTimeout(fileTaught, 400); // after the press itself was written down
   return false;
 });
+chrome.downloads.onCreated.addListener(item => { if (!running) setTimeout(() => fileTaught(item), 400); }); // after the press itself was written down
 
 // ---- Messages
 const FROM_SITE = {
@@ -316,7 +320,8 @@ const FROM_SITE = {
   status: async ({ bank }) => {
     const all = await chrome.storage.local.get(null), taught = {};
     for (const [name, value] of Object.entries(all)) if (name.startsWith(`taught:${bank}:`)) taught[name.split(":")[2]] = { on: value.on, dated: value.dated, checked: value.sees.account, listed: Boolean(firstAccount(value.steps)?.form) };
-    return { taught, connected: Boolean(await bankTab(bank)) };
+    const state = await teaching();
+    return { taught, teaching: state ? { bank: state.bank, report: state.report } : null, connected: Boolean(await bankTab(bank)) };
   },
   open: async ({ bank }) => {
     const tab = await bankTab(bank);
@@ -337,12 +342,13 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     Promise.resolve(FROM_SITE[message.type](message, sender.tab)).then(respond, e => respond({ error: "תקלה בתוסף: " + e.message }));
     return true;
   }
-  if (["teaching?", "step", "refuse"].includes(message.type)) {
+  if (["teaching?", "step", "refuse", "came"].includes(message.type)) {
     (async () => {
       const state = await teaching();
       if (!state || state.tabId !== sender.tab?.id || !ofBank(url, state.bank)) return null;
       if (message.type === "teaching?") return { account: state.account, date: state.date, title: state.title };
       if (message.type === "step") await addStep(message.step);
+      else if (message.type === "came") await fileTaught(null);
       else await inTurn(() => endTeaching(state, { error: String(message.text) }));
       return null;
     })().then(respond, () => respond(null));
