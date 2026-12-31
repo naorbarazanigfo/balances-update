@@ -125,8 +125,10 @@ chrome.tabs.onRemoved.addListener(tabId => inTurn(async () => {
   if (state?.tabId === tabId) await endTeaching(state, { error: "לשונית הבנק נסגרה והלימוד נעצר." });
 }));
 
-// ---- The user's folder. An extension cannot write to it, so the site does. The file first comes down as usual,
-// and its copy is deleted from Chrome's folder only after the site has written the very same number of bytes.
+// ---- The user's folder. An extension cannot write to it, so the site does.
+// The download is held before Chrome gives it a place, because Chrome may be set to ask where to save every file.
+// Once the site has written the very same number of bytes, the download is cancelled. If the bytes cannot be read again,
+// the file comes down as usual, and its copy is deleted from Chrome's folder only after the site has written it.
 const watchFiles = () => {
   if (globalThis.bankFiles) return;
   const files = globalThis.bankFiles = new Map(), make = URL.createObjectURL;
@@ -155,10 +157,32 @@ async function contentOf(item, tabId) {
   const data = await bytesOf(item, tabId).catch(() => null);
   return data && atob(data).length === item.fileSize ? data : null;
 }
+async function toSite(name, data, siteTab) {
+  const answer = await Promise.race([chrome.tabs.sendMessage(siteTab, { type: "file", id: crypto.randomUUID(), name, data }), wait(60000)]).catch(() => null);
+  return answer?.name ?? null;
+}
+// True when the site has the file and Chrome has nothing left to save
+async function straight(item, wanted, name) {
+  const data = await bytesOf(item, wanted.tabId).catch(() => null);
+  if (!data) return false;
+  const size = atob(data).length;
+  // Chrome waits about 15 seconds for a name, so the check has to end well before that
+  for (let i = 0; ; i++, await wait(200)) {
+    const [now] = await chrome.downloads.search({ id: item.id });
+    if (!now || now.state === "interrupted" || i > 30) return false;
+    if (now.bytesReceived === size && (now.totalBytes <= 0 || now.totalBytes === size)) break;
+  }
+  const kept = await toSite(name.split("/").pop(), data, wanted.siteTab);
+  if (!kept) return false;
+  wanted.done = { data, file: kept };
+  await chrome.downloads.cancel(item.id).catch(() => {});
+  await chrome.downloads.erase({ id: item.id }).catch(() => {});
+  return true;
+}
 async function toFolder(item, data, siteTab) {
   try {
-    const answer = await Promise.race([chrome.tabs.sendMessage(siteTab, { type: "file", id: crypto.randomUUID(), name: item.filename.split(/[\\/]/).pop().replace(/ \(\d+\)(?=\.[^.]*$|$)/, ""), data }), wait(60000)]);
-    if (!answer?.name) return null;
+    const answer = { name: await toSite(item.filename.split(/[\\/]/).pop().replace(/ \(\d+\)(?=\.[^.]*$|$)/, ""), data, siteTab) };
+    if (!answer.name) return null;
     await chrome.downloads.removeFile(item.id).catch(() => {});
     await chrome.downloads.erase({ id: item.id }).catch(() => {});
     return answer.name;
@@ -249,7 +273,7 @@ async function runJob(job, tabId, siteTab) {
       tables = (await inPage(tabId, () => BankPage.tables(), []).catch(() => [])).flatMap(r => r.result);
       const [y, m, d] = job.date.split("-");
       await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: "MAIN", func: watchFiles }).catch(() => {});
-      expected = { bank: job.bank, source: taught.source, name: `${FOLDER}/${clean(`${BANKS[job.bank].name} ${job.account} ${job.title} ${d}-${m}-${y}`)}` };
+      expected = { tabId, siteTab, folder: job.folder, bank: job.bank, source: taught.source, name: `${FOLDER}/${clean(`${BANKS[job.bank].name} ${job.account} ${job.title} ${d}-${m}-${y}`)}` };
     }
     const [done] = await inPage(tabId, (s, v) => BankPage.act(s, v), [step, values], [frame]).catch(e => { if (last) return [{ result: true }]; throw e; });
     if (done?.result?.error) throw new Problem(done.result.error);
@@ -257,6 +281,8 @@ async function runJob(job, tabId, siteTab) {
   }
   const until = Date.now() + FILE;
   while (Date.now() < until) {
+    if (expected.done) return { content: /\.(xlsx?|html?|xml)$/i.test(expected.done.file) ? expected.done.data : null, file: expected.done.file, outside: false, tables, checked: Boolean(taught.whole || taught.sees.account) };
+    if (expected.holding) { await wait(100); continue; }
     if (expected.id != null) {
       const [item] = await chrome.downloads.search({ id: expected.id });
       if (item?.state === "complete") {
@@ -267,7 +293,7 @@ async function runJob(job, tabId, siteTab) {
     } else await checkTab(tabId, job.bank);
     await wait(POLL);
   }
-  throw new Problem(expected.id != null ? "ההורדה לא הסתיימה. ייתכן שכרום מחכה לאישור." : "נלחץ כפתור ההורדה, אבל לא התקבל קובץ.", { state: "check" });
+  throw new Problem(expected.id != null ? job.folder ? "ההורדה לא הסתיימה. ייתכן שכרום מחכה בחלון שמירה: לא הצלחנו לקרוא את הקובץ כדי לשמור אותו ישר בתיקייה שבחרתם." : "ההורדה לא הסתיימה. ייתכן שכרום מחכה בחלון שמירה. כשבוחרים תיקייה באתר, הקובץ נשמר בה בלי החלון." : "נלחץ כפתור ההורדה, אבל לא התקבל קובץ.", { state: "check" });
 }
 
 // Every account of the user: the taught presses are repeated until the list is open, and then it is only read
@@ -349,8 +375,11 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   if (expected && expected.id == null && (from(expected.bank) || sourceOf(item) === expected.source)) {
     expected.id = item.id;
     const ending = item.filename.match(/\.[a-z0-9]{1,5}$/i)?.[0] ?? "";
-    suggest({ filename: expected.name + ending, conflictAction: "uniquify" });
-    return false;
+    const wanted = expected, name = wanted.name + ending, usual = () => suggest({ filename: name, conflictAction: "uniquify" });
+    if (!wanted.folder) { usual(); return false; }
+    wanted.holding = true;
+    straight(item, wanted, name).catch(() => false).then(saved => { if (!saved) usual(); wanted.holding = false; });
+    return true; // the name comes later
   }
   return false;
 });

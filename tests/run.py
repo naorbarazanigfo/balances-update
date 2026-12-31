@@ -12,8 +12,11 @@ OPENSSL = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
 SITE = "https://naorbarazanigfo.github.io/balances-update/"
 BANK = "https://biz2.bankhapoalim.co.il/home"
 args = sys.argv[1:]
-only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "file_in_new_window", "no_file", "whole_report", "calendar", "bank_calendar", "calendar_by_picture", "calendar_by_typing", "unknown_account", "signed_out") else None
+only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "folder_new_window", "folder_whole", "folder_unreadable", "all_accounts", "long_list", "file_from_elsewhere", "file_in_new_window", "no_file", "whole_report", "calendar", "bank_calendar", "calendar_by_picture", "calendar_by_typing", "unknown_account", "signed_out") else None
 shots = Path(args[0]) if args else None
+
+# In these tests Chrome is set to ask where to save every file
+ASKS = ("folder", "folder_new_window", "folder_whole")
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -34,7 +37,7 @@ class Chrome:
     def __init__(self, folder, port):
         prefs = folder / "profile/Default"; prefs.mkdir(parents=True)
         (folder / "downloads").mkdir()
-        (prefs / "Preferences").write_text(json.dumps({"download": {"default_directory": str(folder / "downloads"), "prompt_for_download": False}}))
+        (prefs / "Preferences").write_text(json.dumps({"download": {"default_directory": str(folder / "downloads"), "prompt_for_download": only in ASKS}}))
         read_in, write_in = os.pipe(); read_out, write_out = os.pipe()
         for fd in (read_in, write_out): os.set_inheritable(fd, True)
         handles = [msvcrt.get_osfhandle(fd) for fd in (read_in, write_out)]
@@ -182,7 +185,47 @@ def test_folder(folder, chrome, site, bank):
     saved = site.js("(async () => { const all = {}; for await (const [name, file] of folder) all[name] = name.endsWith('xlsx') ? '' : await (await file.getFile()).text(); return all; })()")
     book = [name for name in saved if name.endswith(".xlsx")]
     assert len(book) == 1 and saved == {"פועלים 600-111111 ריכוז יתרות 30-11-2025.xls": "12-600-111111|30/11/2025", "פועלים 333333 ריכוז יתרות 15-10-2025.xls": "12-601-333333|15/10/2025", book[0]: ""}, [saved, site.js(STATUS)]
-    assert not [p for p in (folder / "downloads/דוחות בנקים").rglob("*") if p.is_file()], [[p.name for p in (folder / "downloads").rglob("*")], site.js("rows.map(r => r.state.balances)")]
+    nothing_in_chrome(folder)
+
+# Chrome makes this folder only when it gives a file its place, so without it no window to save could have opened
+def nothing_in_chrome(folder):
+    assert not (folder / "downloads/דוחות בנקים").exists() and not [p for p in (folder / "downloads").iterdir() if p.suffix != ".tmp"], [p.name for p in (folder / "downloads").rglob("*")]
+SAVED = "(async () => { const all = {}; for await (const [name, file] of folder) all[name] = name.endsWith('xlsx') ? '' : await (await file.getFile()).text(); return all; })()"
+def pick(site):
+    site.js("window.showDirectoryPicker = () => navigator.storage.getDirectory()")
+    site.click("document.getElementById('folder')"); site.wait("folder")
+def one_row(site):
+    site.js("rows = [{ ...emptyRow('2025-11-30'), account: '600-111111' }]; rows[0].want.portfolio = false; draw(); document.getElementById('run').click()")
+    site.wait("running"); site.wait(f"!running && {STATUS}.includes('האקסל')", 40)
+    return {name: text for name, text in site.js(SAVED).items() if not name.endswith("xlsx")}
+
+def test_folder_new_window(folder, chrome, site, bank):
+    pick(site); bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/popup"); bank.wait("location.pathname === '/popup' && document.readyState === 'complete'")
+    teach(site, bank, 0, "document"); site.wait("taught.balances")
+    saved = one_row(site)
+    assert saved == {"פועלים 600-111111 ריכוז יתרות 30-11-2025.xls": "12-600-111111|30/11/2025"}, [saved, site.js(STATUS)]
+    nothing_in_chrome(folder)
+
+def test_folder_whole(folder, chrome, site, bank):
+    pick(site); bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/whole"); bank.wait("location.pathname === '/whole' && document.readyState === 'complete'")
+    site.click("document.querySelector('.report button')"); site.click("document.getElementById('teach-whole')")
+    site.js("document.getElementById('teach-date').value = '2025-12-31'"); site.click("document.querySelector('#teach .primary')"); site.wait("!document.getElementById('teach').open")
+    bank.type("document.getElementById('day')", "31/12/2025"); bank.click("document.getElementById('show')"); bank.click("document.getElementById('file')")
+    site.wait("taught.balances?.whole && taught.balances.dated")
+    saved = one_row(site)
+    assert list(saved) == ["פועלים כל החשבונות ריכוז יתרות 30-11-2025.xls"] and "30/11/2025" in saved[list(saved)[0]], [saved, site.js(STATUS)]
+    assert len(site.js("Combine.sheets([...results.values()])")[0]["lines"]) == 3
+    nothing_in_chrome(folder)
+
+# A file that cannot be read again still comes down as usual, and the row says where it is
+def test_folder_unreadable(folder, chrome, site, bank):
+    pick(site); bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/far"); bank.wait("location.pathname === '/far' && document.readyState === 'complete'")
+    teach(site, bank, 0, "document"); site.wait("taught.balances")
+    site.js("rows = [{ ...emptyRow('2025-11-30'), account: '600-111111' }]; rows[0].want.portfolio = false; draw(); document.getElementById('run').click()")
+    site.wait("running"); site.wait("!running", 40)
+    files = {p.name: p.read_text() for p in (folder / "downloads/דוחות בנקים").iterdir()}
+    assert files == {"פועלים 600-111111 ריכוז יתרות 30-11-2025.xls": "12-600-111111|30/11/2025"}, files
+    assert "לא הצלחנו להעביר" in site.js("JSON.stringify(rows[0].state)"), site.js("rows[0].state")
 
 def test_file_from_elsewhere(folder, chrome, site, bank):
     bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/far"); bank.wait("location.pathname === '/far' && document.readyState === 'complete'")
