@@ -48,7 +48,7 @@ function wholeReport() {
   $("file").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([`<html><meta charset="utf-8"><table><tr><td colspan="3">ריכוז יתרות נכון ל-${$("day").value}</td></tr><tr><th>חשבון</th><th>מטבע</th><th>יתרה</th></tr>${Object.entries(ACCOUNTS).map(([n, sum]) => `<tr><td>${n}</td><td>ILS</td><td>${sum.toLocaleString("en")}.75</td></tr>`).join("")}</table></html>`])); a.download = "all.xls"; a.click(); };
 }
 if (location.pathname === "/whole") wholeReport();
-else if (location.pathname === "/ngb") {
+else if (location.pathname.startsWith("/ngb")) {
   // The structure of the calendar of Hapoalim: ng-bootstrap, inside a line of a list, drawn again after every change
   wholeReport();
   const MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"], field = document.getElementById("day");
@@ -73,6 +73,16 @@ else if (location.pathname === "/ngb") {
     for (const cell of picker.querySelectorAll(".ngb-dp-day")) cell.onclick = () => { picker.dataset.day = cell.getAttribute("aria-label").split("/").map(x => x.padStart(2, "0")).join("/"); };
   };
   paint();
+  // /ngb-icon, /ngb-type: the press that was taught opens the calendar only for a person. Then the picture opens it, or only typing is left.
+  const way = location.pathname.slice(5);
+  if (way) {
+    $("open-cal").insertAdjacentHTML("afterend", `<div><span><input id="cal-field" placeholder="dd/mm/yyyy"></span><button type="button" id="icon"><svg width="16" height="16"><rect width="16" height="16"/></svg></button></div>`);
+    picker.hidden = true; picker.style.display = "none";
+    const open = () => { picker.hidden = false; picker.style.display = "block"; };
+    $("open-cal").onclick = e => { if (e.isTrusted) open(); };
+    if (way === "icon") $("icon").onclick = open;
+    $("cal-field").onchange = () => { picker.dataset.day = $("cal-field").value; };
+  }
   $("ok").onclick = () => { field.value = picker.dataset.day; $("whens").hidden = true; };
   $("show").addEventListener("click", () => { if (!box.checked) $("file").remove(); });
 }

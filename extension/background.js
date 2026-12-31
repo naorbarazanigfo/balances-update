@@ -207,6 +207,17 @@ async function locate(tabId, step, values, bank, needs) {
   throw new Problem(most > 1 ? `${what} מופיע במסך יותר מפעם אחת, והתוסף לא מנחש.` : `${what} לא נמצא במסך של הבנק.${step.pick === "account" ? " בודקים את המספר." : " אם הבנק שינה את המסך, מלמדים את הדוח מחדש."}`);
 }
 
+// The press that was taught does not always open the calendar again
+async function prepareDay(tabId, step, values, bank) {
+  for (let i = 0; i < 6; i++, await wait(POLL)) {
+    await checkTab(tabId, bank);
+    const found = await inPage(tabId, (s, v) => BankPage.look(s, v), [step, values]).catch(() => []);
+    if (found.some(r => r.result.count === 1)) return "open";
+  }
+  const [answer] = await inPage(tabId, (s, v) => BankPage.openCalendar(s, v), [step, values]).catch(() => []);
+  return answer?.result ?? null;
+}
+
 const clean = text => text.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").replace(/[. ]+$/, "").trim();
 
 async function runJob(job, tabId, siteTab) {
@@ -220,6 +231,7 @@ async function runJob(job, tabId, siteTab) {
   for (const [i, step] of taught.steps.entries()) {
     const last = i === taught.steps.length - 1;
     await wait(step.wait);
+    if (step.do === "day" && await prepareDay(tabId, step, values, job.bank) === "typed") continue;
     let frame;
     try { frame = await locate(tabId, step, values, job.bank, last && taught.sees); }
     catch (e) {
@@ -262,6 +274,7 @@ async function listAccounts(job, tabId) {
   if (!await restart(tabId, taught.start)) throw new Problem("הדף של הבנק לא נטען.");
   for (const before of taught.steps.slice(0, taught.steps.indexOf(step))) {
     await wait(before.wait);
+    if (before.do === "day" && await prepareDay(tabId, before, values, job.bank) === "typed") continue;
     let frame;
     try { frame = await locate(tabId, before, values, job.bank); }
     catch (e) { if (before.soft && !e.fatal && !stopping) continue; throw e; }
@@ -344,7 +357,7 @@ const FROM_SITE = {
   status: async ({ bank }) => {
     const all = await chrome.storage.local.get(null), taught = {}, failed = {};
     for (const [name, value] of Object.entries(all)) if (name.startsWith(`failed:${bank}:`)) failed[name.split(":")[2]] = value;
-    for (const [name, value] of Object.entries(all)) if (name.startsWith(`taught:${bank}:`)) taught[name.split(":")[2]] = { on: value.on, dated: value.dated, checked: value.whole || value.sees.account, whole: Boolean(value.whole), listed: Boolean(firstAccount(value.steps)?.form) };
+    for (const [name, value] of Object.entries(all)) if (name.startsWith(`taught:${bank}:`)) taught[name.split(":")[2]] = { on: value.on, dated: value.dated, checked: value.whole || value.sees.account, whole: Boolean(value.whole), listed: Boolean(firstAccount(value.steps)?.form), trail: trailOf(value.steps) };
     const state = await teaching();
     return { taught, failed, teaching: state ? { bank: state.bank, report: state.report } : null, connected: Boolean(await bankTab(bank)) };
   },

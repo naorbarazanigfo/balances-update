@@ -288,6 +288,8 @@ function drawSide() {
     const why = failed[report.id];
     if (why && !now) box.append(make("p", { className: "warn", textContent: "הלימוד האחרון לא נשמר: " + why.text }),
       make("details", {}, make("summary", { textContent: "מה התוסף זיהה" }), make("div", {}, make("p", { textContent: "בלי שמות, מספרים וסכומים. אפשר להעתיק ולשלוח לתיקון." }), make("pre", { textContent: `גרסה ${extension}\n` + (why.trail.join("\n") || "שום לחיצה") }))));
+    // How it was taught, without any text of the bank: for finding out where a run stopped
+    if (known?.trail && !now) box.append(make("details", {}, make("summary", { textContent: "השלבים שנלמדו" }), make("div", {}, make("pre", { textContent: `גרסה ${extension}\n${known.trail.join("\n")}` }))));
     const button = make("button", { type: "button", textContent: now ? "ביטול הלימוד" : known ? "לימוד מחדש" : "לימוד", disabled: !extension || running || Boolean(learning && !now) });
     button.addEventListener("click", () => (now ? ask("cancel") : openTeach(report)));
     box.append(button);

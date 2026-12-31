@@ -138,6 +138,34 @@ globalThis.BankPage ??= (() => {
   const pause = ms => new Promise(done => setTimeout(done, ms));
   const dayOf = el => { const cell = el.closest(".ngb-dp-day"); return cell && cell.closest("ngb-datepicker") ? tidy(cell.getAttribute("aria-label")) : null; };
   const isDay = (label, iso) => ["d/m/yyyy", "dd/mm/yyyy", "d.m.yyyy", "dd.mm.yyyy"].some(format => label === dateText(iso, format));
+  // When the calendar is closed: the only date field on the screen, then the picture beside it, and at last typing.
+  // A button with words is never pressed here. The file still comes down only when the bank shows the date.
+  async function openCalendar(step, values) {
+    if (here() !== step.frame) return null;
+    const open = () => find(step, values).length === 1;
+    if (open()) return "open";
+    const fields = [...all()].filter(el => el.matches("input:not([type=hidden])") && visible(el) && /^d{1,2}[/.-]m{1,2}[/.-]y{2,4}$/i.test(tidy(el.placeholder)));
+    if (fields.length !== 1) return null;
+    const [field] = fields;
+    let box = up(field);
+    const pictures = () => [...all(box)].filter(el => el instanceof HTMLElement && el !== field && visible(el) && !textOf(el) && (el.matches("button,a,i,img,[role=button]") || el.querySelector(":scope > svg")));
+    for (let i = 0; i < 2 && !pictures().length && up(box); i++) box = up(box);
+    for (const el of [field, ...innermost(pictures()).slice(0, 3)]) {
+      el.focus?.({ preventScroll: true });
+      el.click();
+      await pause(600);
+      if (open()) return "open";
+    }
+    if (field.readOnly || field.disabled) return null;
+    const text = dateText(values.date, tidy(field.placeholder).toLowerCase());
+    if (!text) return null;
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, text);
+    for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, { bubbles: true }));
+    field.blur();
+    await pause(400);
+    return tidy(field.value) === text ? "typed" : null;
+  }
   async function pickDay(step, values) {
     const [y, m] = values.date.split("-"), month = MONTHS[+m - 1], none = { error: "לוח השנה של הבנק לא מאפשר לבחור את התאריך הזה." };
     const choose = async (of, fits) => {
@@ -209,7 +237,7 @@ globalThis.BankPage ??= (() => {
       send("mouseover", MouseEvent); send("mousedown", MouseEvent);
       el.focus?.({ preventScroll: true });
       send("pointerup", PointerEvent, { pointerType: "mouse", isPrimary: true }); send("mouseup", MouseEvent);
-      el.click();
+      if (el.click) el.click(); else send("click", MouseEvent);
     }
     if (step.do === "type") {
       el.focus();
@@ -320,5 +348,5 @@ globalThis.BankPage ??= (() => {
     if (!count && step.pick === "account") further(step);
     return { count, sees: sees(values) };
   }
-  return { tidy, hasAccount, formatOf, partOf, MONTHS, describe, path, shape, textOf, roleOf, target, visible, sees, tables, here, look, act, formOf, accounts, calendarOf, outline, dayOf, isDay, afterPress, ROW, pressable };
+  return { tidy, hasAccount, formatOf, partOf, MONTHS, describe, path, shape, textOf, roleOf, target, visible, sees, tables, here, look, act, formOf, accounts, calendarOf, outline, dayOf, isDay, openCalendar, afterPress, ROW, pressable };
 })();

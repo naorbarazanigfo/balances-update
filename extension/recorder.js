@@ -30,7 +30,7 @@
     refuse("הוקלד ערך שאינו מספר החשבון או התאריך שנכתבו באתר, ולכן הלימוד נעצר. צריך להקליד בדיוק אותם.");
   }
 
-  const real = e => { const el = e.composedPath()[0]; return e.isTrusted && on && el instanceof Element && !(bar && e.composedPath().includes(bar)) ? el : null; };
+  const real = e => { let el = e.composedPath()[0]; if (el instanceof SVGElement) el = e.composedPath().find(node => node instanceof HTMLElement); return e.isTrusted && on && el instanceof Element && !(bar && e.composedPath().includes(bar)) ? el : null; };
   addEventListener("input", e => {
     const el = real(e);
     if (!el) return;

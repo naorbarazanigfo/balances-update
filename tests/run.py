@@ -12,7 +12,7 @@ OPENSSL = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
 SITE = "https://naorbarazanigfo.github.io/balances-update/"
 BANK = "https://biz2.bankhapoalim.co.il/home"
 args = sys.argv[1:]
-only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "no_file", "whole_report", "calendar", "bank_calendar", "unknown_account", "signed_out") else None
+only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "no_file", "whole_report", "calendar", "bank_calendar", "calendar_by_picture", "calendar_by_typing", "unknown_account", "signed_out") else None
 shots = Path(args[0]) if args else None
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -267,6 +267,22 @@ def test_bank_calendar(folder, chrome, site, bank):
     site.js("rows = [emptyRow('2025-03-31')]; rows[0].want.portfolio = false; draw(); document.getElementById('run').click()")
     site.wait("running"); site.wait("!running", 30)
     assert site.js("rows[0].state.balances.state") == "saved" and bank.js("localStorage.all") == "1", site.js(STATUS)
+
+def closed_calendar(folder, site, bank, way):
+    bank.go("Page.navigate", url=f"https://biz2.bankhapoalim.co.il/ngb-{way}"); bank.wait(f"location.pathname === '/ngb-{way}' && document.readyState === 'complete'")
+    site.click("document.querySelector('.report button')")
+    site.js("document.getElementById('teach-whole').click(); document.getElementById('teach-date').value = '2026-11-30'"); site.click("document.querySelector('#teach .primary')")
+    site.wait("!document.getElementById('teach').open")
+    for find in ("#who", "#every", "#every", "#who", "#when", "#open-cal", ".ngb-dp-arrow-btn"): bank.click(f"document.querySelector('{find}')")
+    bank.click("document.querySelector('[aria-label=\"30/11/2026\"] .rb-day')"); bank.click("document.getElementById('ok')")
+    bank.click("document.getElementById('show')"); bank.click("document.getElementById('file')")
+    site.wait("taught.balances?.whole && taught.balances.dated && taught.balances.trail.length > 5")
+    site.js("rows = [emptyRow('2026-11-17')]; rows[0].want.portfolio = false; draw(); document.getElementById('run').click()")
+    site.wait("running"); site.wait("!running", 40)
+    files = [p.read_text("utf-8") for p in (folder / "downloads/דוחות בנקים").iterdir()] if (folder / "downloads/דוחות בנקים").exists() else []
+    assert len(files) == 1 and "17/11/2026" in files[0], [files, site.js(STATUS)]
+def test_calendar_by_picture(folder, chrome, site, bank): closed_calendar(folder, site, bank, "icon")
+def test_calendar_by_typing(folder, chrome, site, bank): closed_calendar(folder, site, bank, "type")
 
 def load_all(site):
     site.js("document.getElementById('all-date').value = '2025-11-30'; document.getElementById('all').click()")
