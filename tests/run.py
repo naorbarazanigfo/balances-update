@@ -12,7 +12,7 @@ OPENSSL = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
 SITE = "https://naorbarazanigfo.github.io/balances-update/"
 BANK = "https://biz2.bankhapoalim.co.il/home"
 args = sys.argv[1:]
-only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "no_file", "whole_report", "unknown_account", "signed_out") else None
+only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "no_file", "whole_report", "calendar", "unknown_account", "signed_out") else None
 shots = Path(args[0]) if args else None
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -218,6 +218,23 @@ def test_whole_report(folder, chrome, site, bank):
     assert list(files) == ["פועלים כל החשבונות ריכוז יתרות 30-11-2025.xls"] and "30/11/2025" in files[list(files)[0]], files
     sheet = site.js("Combine.sheets([...results.values()])")[0]
     assert sheet["head"][4:] == ["חשבון", "מטבע", "יתרה"] and sheet["lines"][0] == ["פועלים", "כל החשבונות", {"date": "2025-11-30"}, "ריכוז יתרות נכון ל-30/11/2025", "12-600-111111", "ILS", 1000.75] and len(sheet["lines"]) == 3, sheet
+
+def test_calendar(folder, chrome, site, bank):
+    bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/calendar"); bank.wait("location.pathname === '/calendar' && document.readyState === 'complete'")
+    for calendar in (True, False): # the box in the site is not marked: "all the accounts" is recognized by the press
+        site.wait("!learning && document.querySelector('.report button').textContent !== 'ביטול הלימוד'")
+        site.click("document.querySelector('.report button')")
+        site.js("document.getElementById('teach-account').value = '600-222222'; document.getElementById('teach-date').value = '2025-12-31'"); site.click("document.querySelector('#teach .primary')")
+        site.wait("!document.getElementById('teach').open")
+        bank.click("document.getElementById('every')")
+        if calendar: bank.click("document.querySelectorAll('.day')[30]")
+        else: bank.type("document.getElementById('day')", "31/12/2025")
+        bank.click("document.getElementById('show')"); bank.click("document.getElementById('file')")
+        if calendar:
+            site.wait("failed.balances?.text.includes('לוח שנה')")
+            trail = "\n".join(site.js("failed.balances.trail"))
+            assert "כל החשבונות" in trail and "דצמבר 2025" in trail and "<--" in trail and "סודי" not in trail and "777" not in trail and not site.js("taught.balances"), trail
+    site.wait("taught.balances?.whole && taught.balances.dated && !failed.balances")
 
 def load_all(site):
     site.js("document.getElementById('all-date').value = '2025-11-30'; document.getElementById('all').click()")

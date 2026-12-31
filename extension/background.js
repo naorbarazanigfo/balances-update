@@ -72,11 +72,11 @@ async function teach({ bank, report, title, account, date, whole }, siteTab) {
 
 // What was recognized, without names, numbers or texts of the bank, so that the user can send it for a repair
 const trailOf = steps => steps.map((s, i) => [`${i + 1}. ${{ click: "לחיצה", type: "הקלדה", select: "בחירה ברשימה", enter: "Enter" }[s.do]}`, s.pick === "account" || s.value === "account" ? "חשבון" : s.pick === "date" || s.value === "date" ? `תאריך ${s.format}` : "",
-  s.tag ?? s.at?.tag, s.role || s.at?.role, s.numbers && `ספרות ${s.numbers}`, s.frame !== "top" && "במסגרת", s.sees?.account && "החשבון מוצג", s.sees?.date && "התאריך מוצג"].filter(Boolean).join(", "));
+  s.every && "כל החשבונות", s.calendar && "יום בלוח שנה", s.tag ?? s.at?.tag, s.role || s.at?.role, s.numbers && `ספרות ${s.numbers}`, s.frame !== "top" && "במסגרת", s.sees?.account && "החשבון מוצג", s.sees?.date && "התאריך מוצג"].filter(Boolean).join(", "));
 async function endTeaching(state, message) {
   const failed = `failed:${state.bank}:${state.report}`;
   if (message.ok) await chrome.storage.local.remove(failed);
-  else await chrome.storage.local.set({ [failed]: { text: message.error, trail: trailOf(state.steps) } });
+  else await chrome.storage.local.set({ [failed]: { text: message.error, trail: [...trailOf(state.steps), ...state.steps.filter(s => s.calendar).slice(-1).flatMap(s => ["", "מבנה לוח השנה:", ...s.outline])] } });
   await chrome.storage.session.remove("teaching");
   await chrome.scripting.unregisterContentScripts().catch(() => {});
   chrome.tabs.sendMessage(state.tabId, { type: "teaching-over" }).catch(() => {});
@@ -102,15 +102,17 @@ const fileTaught = item => inTurn(async () => {
   // Any file that comes soon after a press in the bank is the report
   if (item && Date.now() - state.last > 180000) return;
   const { steps } = state, bad = text => endTeaching(state, { error: text });
+  const chosen = steps.some(s => s.pick === "account" || s.value === "account"), whole = state.whole || (!chosen && steps.some(s => s.every));
   const picks = steps.filter(s => s.pick === "account" && !s.inner).length;
   if (!steps.length || !["click", "enter"].includes(steps.at(-1).do)) return bad("הקובץ ירד בלי לחיצה שהתוסף זיהה, ולכן הדוח לא נלמד.");
-  if (!state.whole && !steps.some(s => s.pick === "account" || s.value === "account")) return bad("לא נראתה בחירה של החשבון, ולכן הדוח לא נלמד. צריך לבחור או להקליד את מספר החשבון בתוך הלימוד, גם אם הוא כבר מוצג. אם הקובץ כולל את כל החשבונות יחד, מסמנים את זה בחלון הלימוד.");
+  if (!whole && !chosen) return bad("לא נראתה בחירה של החשבון, ולכן הדוח לא נלמד. צריך לבחור או להקליד את מספר החשבון בתוך הלימוד, גם אם הוא כבר מוצג. אם הקובץ כולל את כל החשבונות יחד, מסמנים את זה בחלון הלימוד.");
   if (picks > 1) return bad("החשבון נלחץ יותר מפעם אחת, ולכן הדוח לא נלמד. כדאי ללמד עם חשבון שונה מזה שמוצג בבנק כרגע.");
   const dated = steps.some(s => s.pick === "date" || s.value === "date");
-  const { sees } = steps.at(-1);
+  const sees = whole ? { ...steps.at(-1).sees, account: false } : steps.at(-1).sees;
+  if (steps.some(s => s.calendar)) return bad("התאריך נבחר מלוח שנה, והתוסף עוד לא יודע לבחור בו תאריך אחר. המבנה של הלוח נשמר כאן, כדי להוסיף תמיכה.");
   if (!item) return bad("כרום לא דיווח על קובץ שירד מהבנק, ולכן הדוח לא נלמד. זה קורה כשהקובץ נפתח בלשונית או נשמר דרך חלון ההדפסה. מה קרה אצלכם?");
-  await chrome.storage.local.set({ [key(state.bank, state.report)]: { source: sourceOf(item), whole: state.whole, start: state.start, steps: steps.map(({ sees: _, numbers, ...s }) => s), sees, dated, on: today() } });
-  await endTeaching(state, { ok: true, dated, checked: state.whole || sees.account, whole: state.whole, listed: Boolean(firstAccount(steps)?.form) });
+  await chrome.storage.local.set({ [key(state.bank, state.report)]: { source: sourceOf(item), whole, start: state.start, steps: steps.map(({ sees: _, numbers, every, ...s }) => s), sees, dated, on: today() } });
+  await endTeaching(state, { ok: true, dated, checked: whole || sees.account, whole, listed: Boolean(firstAccount(steps)?.form) });
 });
 chrome.tabs.onRemoved.addListener(tabId => inTurn(async () => {
   const state = await teaching();

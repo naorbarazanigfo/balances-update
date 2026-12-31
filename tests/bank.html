@@ -48,6 +48,11 @@ function wholeReport() {
   $("file").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([`<html><meta charset="utf-8"><table><tr><td colspan="3">ריכוז יתרות נכון ל-${$("day").value}</td></tr><tr><th>חשבון</th><th>מטבע</th><th>יתרה</th></tr>${Object.entries(ACCOUNTS).map(([n, sum]) => `<tr><td>${n}</td><td>ILS</td><td>${sum.toLocaleString("en")}.75</td></tr>`).join("")}</table></html>`])); a.download = "all.xls"; a.click(); };
 }
 if (location.pathname === "/whole") wholeReport();
+else if (location.pathname === "/calendar") {
+  wholeReport();
+  document.getElementById("view").insertAdjacentHTML("afterbegin", `<ul role="listbox"><li role="option" id="every">כל החשבונות</li><li role="option"><div class="cal"><div class="cal-head"><button aria-label="הקודם">&lt;</button><b>דצמבר 2025</b><i>לקוח סודי 777</i></div><div class="cal-days">${Array.from({ length: 31 }, (_, i) => `<span class="day">${i + 1}</span>`).join("")}</div></div></li></ul>`);
+  for (const day of document.querySelectorAll(".day")) day.onclick = () => { document.getElementById("day").value = day.textContent + "/12/2025"; };
+}
 else if (inFrame) { document.querySelector("nav").remove(); document.getElementById("pay").remove(); balances(); }
 else {
   const route = () => { if (location.hash === "#balances") balances(); else if (location.hash === "#portfolio") view.innerHTML = `<iframe src="/portfolio-frame"></iframe>`; else view.innerHTML = ""; };

@@ -215,6 +215,34 @@ globalThis.BankPage ??= (() => {
     return found.size ? { accounts: [...found], unread: unread.size } : null;
   }
 
+  // The calendar around a pressed day: the smallest part of the page with the days of a month, and with its heading when it is near
+  function calendarOf(el) {
+    const days = node => new Set([...all(node)].filter(n => !n.firstElementChild).map(textOf).filter(text => /^([1-9]|0[1-9]|[12]\d|3[01])$/.test(text)).map(Number)).size;
+    let at = el, found = null;
+    for (let i = 0; at && at !== document.body && i < 12; i++, at = up(at)) if (days(at) >= 28) { found = at; break; }
+    for (let i = 0; found && i < 3 && !/(?<!\d)20\d\d(?!\d)/.test(textOf(found)) && up(found) !== document.body; i++) found = up(found);
+    return found;
+  }
+  // Its structure, for writing support for it. Any text that is not a day, a year, a month or a day's name is hidden.
+  function outline(root, chosen) {
+    const lines = [], words = new Set([...MONTHS, ..."ראשון שני שלישי רביעי חמישי שישי שבת א ב ג ד ה ו ש א' ב' ג' ד' ה' ו' ש' הבא הקודם חודש שנה".split(" ")]);
+    const hide = text => tidy(text).slice(0, 40).split(" ").map(w => (words.has(w) || /^(\d{1,2}|20\d\d|\d{1,2}[/.-]\d{1,2}([/.-](20)?\d\d)?)$/.test(w) ? w : w.replace(/\p{L}/gu, "x").replace(/\d/g, "9"))).join(" ");
+    const sign = el => [el.localName, el.getAttribute("role"), (el.getAttribute("class") ?? "").split(/\s+/).slice(0, 4).join("."), el.getAttribute("type")].filter(Boolean).join(" ");
+    (function walk(el, depth) {
+      if (lines.length >= 150 || depth > 14) return;
+      const own = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(" ").trim(), label = el.getAttribute("aria-label");
+      lines.push(" ".repeat(depth) + sign(el) + (label ? ` [${hide(label)}]` : "") + (own ? ` "${hide(own)}"` : "") + (el === chosen ? "  <--" : "") + (el.disabled ? " disabled" : "") + (visible(el) ? "" : " hidden"));
+      const inside = [...el.children, ...(el.shadowRoot?.children ?? [])];
+      let same = 0, last = "";
+      for (const child of inside) {
+        if (["svg", "style", "script"].includes(child.localName)) continue;
+        same = sign(child) === last ? same + 1 : 0; last = sign(child);
+        if (same < 2 || child.contains(chosen)) walk(child, depth + 1); else if (same === 2) lines.push(" ".repeat(depth + 1) + "...");
+      }
+    })(root, 0);
+    return lines;
+  }
+
   const here = () => (window === top ? "top" : location.origin + location.pathname);
   function look(step, values) {
     if (here() !== step.frame) return null;
@@ -222,5 +250,5 @@ globalThis.BankPage ??= (() => {
     if (!count && step.pick === "account") further(step);
     return { count, sees: sees(values) };
   }
-  return { tidy, hasAccount, formatOf, partOf, MONTHS, describe, path, shape, textOf, roleOf, target, visible, sees, tables, here, look, act, formOf, accounts, ROW };
+  return { tidy, hasAccount, formatOf, partOf, MONTHS, describe, path, shape, textOf, roleOf, target, visible, sees, tables, here, look, act, formOf, accounts, calendarOf, outline, ROW };
 })();

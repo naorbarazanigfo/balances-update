@@ -61,6 +61,11 @@
     if (!inner) return;
     flush();
     if (!on) return;
+    // A day in a calendar may sit inside a line of a list, so it is looked for first
+    if (/^\d{1,2}$/.test(P.textOf(inner))) {
+      const calendar = P.calendarOf(inner);
+      if (calendar) return send({ do: "click", calendar: true, tag: inner.localName, role: P.roleOf(inner), outline: P.outline(calendar, inner) });
+    }
     const el = P.target(inner);
     if (el.matches("select,option,textarea,input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=image])") && !el.readOnly) return;
     // A press on a label also presses its field
@@ -76,7 +81,7 @@
     // A press inside the line of the account: the name of the client, or a small button
     const row = el.closest(P.ROW);
     if (!opens && row && row !== el && P.hasAccount(P.textOf(row), account)) return send({ do: "click", pick: "account", tag: row.localName, role: P.roleOf(row), shape: P.shape(row), form: P.formOf(P.textOf(row), account), inner: P.path(el, row) });
-    send({ do: "click", at: P.describe(el), numbers });
+    send({ do: "click", at: P.describe(el), numbers, every: /^\S*\s?(את )?כל החשבונות( ?\(?\d+\)?)?$/.test(text) });
   }, true);
 
   chrome.runtime.onMessage.addListener(message => { if (message.type === "teaching-over") { on = false; bar?.remove(); globalThis.bankRecorder = false; } });

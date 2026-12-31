@@ -1,3 +1,3 @@
 "use strict";
 // Written by make_zip.py
-const LATEST = "0.5.0";
+const LATEST = "0.6.0";
