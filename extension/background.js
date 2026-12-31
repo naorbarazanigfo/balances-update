@@ -55,7 +55,7 @@ const canSplit = taught => Boolean(taught.whole && taught.steps.some(isEvery));
 function splitSteps(taught) {
   const at = taught.steps.findIndex(isEvery);
   // The presses before it depend on what the bank shows as chosen now, so one that is not found is passed over
-  return taught.steps.map((s, i) => (i > at ? s : i < at ? { ...s, soft: true } : { do: "click", pick: "account", split: true, tag: s.at.tag, at: s.at, frame: s.frame, wait: s.wait }));
+  return taught.steps.map((s, i) => (i > at ? s : i < at ? { ...s, soft: true } : { do: "click", pick: "account", split: true, opener: taught.steps.slice(0, at).find(o => o.at?.role === "combobox")?.at, tag: s.at.tag, at: s.at, frame: s.frame, wait: s.wait }));
 }
 
 // ---- Teaching. Kept in the session storage, because Chrome stops this worker while the user looks for the report

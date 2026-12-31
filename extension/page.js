@@ -260,7 +260,19 @@ globalThis.BankPage ??= (() => {
       return false;
     };
     const steps = []; // counts only, for finding out what the bank did
+    // The bank may close the list after a press. It is given time to come back by itself, and then it is opened again
+    const ensure = async () => {
+      for (let i = 0; i < 8 && !items().length; i++) await pause(250);
+      if (items().length || !step.split) return;
+      const found = step.opener ? find({ do: "click", at: step.opener }, values) : [];
+      if (found.length !== 1) return void steps.push("הרשימה נסגרה");
+      steps.push("נפתחה שוב");
+      found[0].click();
+      for (let i = 0; i < 16 && !items().length; i++) { await pause(250); if (i > 2) openList(step); }
+      await pause(300);
+    };
     const read = async () => {
+      await ensure();
       const on = new Set(), seen = new Set();
       await walk(async () => { for (const el of items()) { const text = textOf(el); seen.add(text); if (marked(boxOf(el)) !== false) on.add(text); else on.delete(text); } });
       const all = every(), state = { all: all ? marked(boxOf(all)) : null, mine: [...on].filter(text => hasAccount(text, values.account)).length, others: [...on].filter(text => !hasAccount(text, values.account)) };
@@ -270,20 +282,21 @@ globalThis.BankPage ??= (() => {
     const markMine = () => walk(async () => {
       const get = () => { const found = items().filter(mine); return found.length === 1 ? found[0] : null; };
       if (!get()) return false;
-      if (marked(boxOf(get())) !== true) await press(get);
+      if (marked(boxOf(get())) !== true) steps.push(`סימון ${await press(get) ? "נקלט" : "לא נקלט"}, ${items().length} שורות`);
       return true;
     });
-    for (let round = 0; round < 4; round++) {
+    for (let round = 0; round < 6; round++) {
       const now = await read();
       if (now.mine === 1 && !now.others.length && now.all !== true) return true;
       // Many marks are cleared together, and a few one by one. The account is marked before the last one is cleared,
       // because the bank may not agree to a list with no account
       if (now.all === true || now.others.length > 3) { for (let i = 0; i < 2 && every() && marked(boxOf(every())) !== false; i++) if (!await press(every)) break; await markMine(); continue; }
-      if (!now.mine) await markMine();
+      // After marking, the list is read again: the bank may have cleared the other account by itself
+      if (!now.mine) { await markMine(); continue; }
       for (const text of now.others) await walk(async () => {
         const get = () => items().find(el => textOf(el) === text) ?? null;
         if (!get()) return false;
-        if (marked(boxOf(get())) !== false) await press(get);
+        if (marked(boxOf(get())) !== false) steps.push(`הורדה ${await press(get) ? "נקלטה" : "לא נקלטה"}, ${items().length} שורות`);
         return true;
       });
     }

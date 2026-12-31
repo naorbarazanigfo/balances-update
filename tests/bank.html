@@ -82,7 +82,7 @@ else if (location.pathname.startsWith("/ngb")) {
     const strict = localStorage.strict === "1"; const paintMarks = () => { const on = marks(); ones.forEach((one, i) => { one.checked = on.includes(names[i]); }); box.checked = on.length === names.length; };
     const keep = on => { if (strict && !on.length && marks().length === 1) on = names; localStorage.marks = JSON.stringify(on); if (strict) setTimeout(paintMarks, 250); else paintMarks(); };
     box.onchange = () => keep(box.checked ? names : []);
-    ones.forEach((one, i) => { one.onchange = () => keep(one.checked ? [...marks(), names[i]] : marks().filter(a => a !== names[i])); });
+    ones.forEach((one, i) => { one.onchange = () => keep(one.checked ? [...marks(), names[i]] : marks().filter(a => a !== names[i])); if (strict) $("whos").hidden = true; });
     paintMarks();
     localStorage.loads = +(localStorage.loads ?? 0) + 1;
     $("ok").addEventListener("click", () => { localStorage.days = +(localStorage.days ?? 0) + 1; });
