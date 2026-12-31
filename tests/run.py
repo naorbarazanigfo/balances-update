@@ -137,6 +137,20 @@ def test_menu(folder, chrome, site, bank):
     back = site.js("""(async () => { const blob = Xlsx.make([{ name: 'א', head: ['חשבון', 'יום', 'סכום', 'קוד'], lines: [['600-1', { date: '2025-11-30' }, -1234.5, '012'], ['600-2', { date: '2025-01-02' }, 123456, 'x']] }]);
       return Combine.sheets([{ bank: 'ב', account: 'ח', date: '2025-01-01', report: 'ד', file: 'f', tables: Combine.fromSheets(await Xlsx.read(new Uint8Array(await blob.arrayBuffer()))) }])[0]; })()""")
     assert back["head"][4:] == ["חשבון", "יום", "סכום", "קוד"] and [l[4:] for l in back["lines"]] == [["600-1", {"date": "2025-11-30"}, -1234.5, "012"], ["600-2", {"date": "2025-01-02"}, 123456, "x"]], back
+    # The sheet of Hapoalim for all the accounts: sums first, then lines of accounts, with the kind written only once
+    made = site.js("""(async () => {
+      const day = { date: '2025-11-30' }, note = ['מספר חשבון  12-600-111111,12-600-222222  תאריך הפקה  30.11.2025'];
+      const lines = [['חשבונות'], note, ['סוג', 'נכון ליום', 'מסגרת', 'יתרה בשח'], ['עו"ש', day, '', 30], ['סה"כ', '', '', 30], ['אשראי'], note, ['סוג', 'נכון ליום', 'יתרה בשח'], ['הלוואה', day, -5], ['סה"כ', '', -5],
+        ['פירוט חשבונות'], ['  תאריך הפקה  30.11.2025  '], ['סוג', 'מספר חשבון', 'יתרה בשח', 'יתרה במטבע', 'מטבע'], ['עו"ש ש"ח', '12-600-111111', 10], ['', '12-600-222222', ''], ['עו"ש מט"ח', '12-600-111111', 20, 5, 'דולר'], ['', '12-600-222222', 0, 0, 'אירו'],
+        ['פירוט אשראי'], ['  תאריך הפקה  30.11.2025  '], ['סוג', 'מספר חשבון', 'יתרה בשח'], ['הלוואה', '12-600-222222', -5]];
+      const blob = Xlsx.make([{ name: 'א', head: ['חשבונות'], lines: lines.slice(1) }]);
+      return Combine.sheets([{ bank: 'ב', account: 'כל החשבונות', date: '2025-11-30', report: 'ר', file: 'f', tables: Combine.fromSheets(await Xlsx.read(new Uint8Array(await blob.arrayBuffer()))) }]); })()""")
+    day = {"date": "2025-11-30"}
+    assert [x["name"] for x in made] == ["ר", "ר - סיכומים", "קבצים"], made
+    assert made[0]["head"] == ["בנק", "מספר חשבון", "תאריך", "טבלה", "סוג", "יתרה בשח", "יתרה במטבע", "מטבע"], made[0]
+    assert made[0]["lines"] == [["ב", "12-600-111111", day, "פירוט חשבונות", 'עו"ש ש"ח', 10, "", ""], ["ב", "12-600-222222", day, "פירוט חשבונות", 'עו"ש ש"ח', "", "", ""], ["ב", "12-600-111111", day, "פירוט חשבונות", 'עו"ש מט"ח', 20, 5, "דולר"],
+        ["ב", "12-600-222222", day, "פירוט חשבונות", 'עו"ש מט"ח', 0, 0, "אירו"], ["ב", "12-600-222222", day, "פירוט אשראי", "הלוואה", -5, "", ""]], made[0]
+    assert [l[3:5] + l[-1:] for l in made[1]["lines"]] == [["חשבונות", 'עו"ש', 30], ["חשבונות", 'סה"כ', 30], ["אשראי", "הלוואה", -5], ["אשראי", 'סה"כ', -5]], made[1]
     for theme in ("light", "blossom"): site.js(f"Theme.set('{theme}')"); site.shot(theme)
     site.js("document.querySelectorAll('.banks button')[1].click()"); site.shot("leumi")
 
@@ -264,7 +278,7 @@ def test_whole_report(folder, chrome, site, bank):
     files = {p.name: p.read_text("utf-8") for p in (folder / "downloads/דוחות בנקים").iterdir()}
     assert list(files) == ["פועלים כל החשבונות ריכוז יתרות 30-11-2025.xls"] and "30/11/2025" in files[list(files)[0]], files
     sheet = site.js("Combine.sheets([...results.values()])")[0]
-    assert sheet["head"][4:] == ["חשבון", "מטבע", "יתרה"] and sheet["lines"][0] == ["פועלים", "כל החשבונות", {"date": "2025-11-30"}, "ריכוז יתרות נכון ל-30/11/2025", "12-600-111111", "ILS", 1000.75] and len(sheet["lines"]) == 3, sheet
+    assert sheet["head"][4:] == ["מטבע", "יתרה"] and sheet["lines"][0] == ["פועלים", "12-600-111111", {"date": "2025-11-30"}, "ריכוז יתרות נכון ל-30/11/2025", "ILS", 1000.75] and len(sheet["lines"]) == 3, sheet
 
 def test_calendar(folder, chrome, site, bank):
     bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/calendar"); bank.wait("location.pathname === '/calendar' && document.readyState === 'complete'")
