@@ -237,7 +237,6 @@ globalThis.BankPage ??= (() => {
   const EVERY = /^\S*\s?(את )?כל החשבונות( ?\(?\d+\)?)?$/;
   // Marks one account and nothing else. The bank remembers the marks of the last visit, so every other box is looked at too.
   async function onlyThis(step, values) {
-    const wrong = { error: "לא הצלחנו לסמן בבנק רק את החשבון הזה, ולכן הקובץ לא הורד." };
     const items = () => alike(step).filter(boxOf), mine = el => hasAccount(textOf(el), values.account);
     const every = () => {
       const found = step.split ? find({ do: "click", at: step.at }, values) : innermost([...all()].filter(el => visible(el) && EVERY.test(textOf(el)) && boxOf(el)));
@@ -252,28 +251,44 @@ globalThis.BankPage ??= (() => {
         await pause(250);
       }
     };
-    for (let i = 0; i < 3; i++) {
-      const el = every();
-      if (!el || marked(boxOf(el)) === false) break;
-      el.click(); await pause(400);
-    }
-    if (!items().some(el => boxOf(el).matches("[type=radio],[role=radio]"))) await walk(async () => {
-      for (let i = 0; i < 100; i++) {
-        const el = items().find(other => !mine(other) && marked(boxOf(other)) !== false);
-        if (!el) return;
-        el.click(); await pause(150);
-      }
-    });
-    await walk(async () => {
-      const found = items().filter(mine);
-      if (found.length !== 1) return false;
-      if (marked(boxOf(found[0])) !== true) { found[0].click(); await pause(400); }
+    // Presses, and waits until the mark has changed. The list may be drawn again, so the line is looked for each time
+    const press = async get => {
+      const el = get(), before = el && marked(boxOf(el));
+      if (!el) return false;
+      el.click();
+      for (let i = 0; i < 12; i++) { await pause(100); const now = get(); if (now && marked(boxOf(now)) !== before) { await pause(300); return true; } }
+      return false;
+    };
+    const steps = []; // counts only, for finding out what the bank did
+    const read = async () => {
+      const on = new Set(), seen = new Set();
+      await walk(async () => { for (const el of items()) { const text = textOf(el); seen.add(text); if (marked(boxOf(el)) !== false) on.add(text); else on.delete(text); } });
+      const all = every(), state = { all: all ? marked(boxOf(all)) : null, mine: [...on].filter(text => hasAccount(text, values.account)).length, others: [...on].filter(text => !hasAccount(text, values.account)) };
+      steps.push(`${seen.size}/${on.size}/${state.mine}/${{ true: "כן", false: "לא", mixed: "חלקי", null: "אין" }[state.all]}`);
+      return state;
+    };
+    const markMine = () => walk(async () => {
+      const get = () => { const found = items().filter(mine); return found.length === 1 ? found[0] : null; };
+      if (!get()) return false;
+      if (marked(boxOf(get())) !== true) await press(get);
       return true;
     });
-    const on = new Set();
-    await walk(async () => { for (const el of items()) if (marked(boxOf(el)) !== false) on.add(mine(el)); });
-    const all = every();
-    return on.size === 1 && on.has(true) && !(all && marked(boxOf(all)) === true) ? true : wrong;
+    for (let round = 0; round < 4; round++) {
+      const now = await read();
+      if (now.mine === 1 && !now.others.length && now.all !== true) return true;
+      // Many marks are cleared together, and a few one by one. The account is marked before the last one is cleared,
+      // because the bank may not agree to a list with no account
+      if (now.all === true || now.others.length > 3) { for (let i = 0; i < 2 && every() && marked(boxOf(every())) !== false; i++) if (!await press(every)) break; await markMine(); continue; }
+      if (!now.mine) await markMine();
+      for (const text of now.others) await walk(async () => {
+        const get = () => items().find(el => textOf(el) === text) ?? null;
+        if (!get()) return false;
+        if (marked(boxOf(get())) !== false) await press(get);
+        return true;
+      });
+    }
+    await read();
+    return { error: `לא הצלחנו לסמן בבנק רק את החשבון הזה, ולכן הקובץ לא הורד. (שורות/מסומנות/שלי/כולם: ${steps.join(" , ")})` };
   }
   // The list may be closed under "choose an account". It is opened once in a while, and never when accounts are shown
   let opened = 0;

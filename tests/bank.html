@@ -79,8 +79,8 @@ else if (location.pathname.startsWith("/ngb")) {
     const names = Object.keys(ACCOUNTS).map(a => (a.startsWith("12-") ? a : "12-" + a)), marks = () => JSON.parse(localStorage.marks ?? JSON.stringify(names));
     $("whos").insertAdjacentHTML("beforeend", names.map((a, i) => `<li><input type="checkbox" class="one" id="one${i}"><label for="one${i}">לקוח ${a}</label></li>`).join(""));
     const ones = [...document.querySelectorAll(".one")];
-    const paintMarks = () => { const on = marks(); ones.forEach((one, i) => { one.checked = on.includes(names[i]); }); box.checked = on.length === names.length; };
-    const keep = on => { localStorage.marks = JSON.stringify(on); paintMarks(); };
+    const strict = localStorage.strict === "1"; const paintMarks = () => { const on = marks(); ones.forEach((one, i) => { one.checked = on.includes(names[i]); }); box.checked = on.length === names.length; };
+    const keep = on => { if (strict && !on.length && marks().length === 1) on = names; localStorage.marks = JSON.stringify(on); if (strict) setTimeout(paintMarks, 250); else paintMarks(); };
     box.onchange = () => keep(box.checked ? names : []);
     ones.forEach((one, i) => { one.onchange = () => keep(one.checked ? [...marks(), names[i]] : marks().filter(a => a !== names[i])); });
     paintMarks();

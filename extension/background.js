@@ -388,16 +388,18 @@ async function run(jobs, siteTab) {
     await allowMany(jobs[0].bank);
     await front(tab.id); // Chrome does not draw a hidden tab, and some pages wait for that
     let over = "";
+    let failures = 0; // in a row
     let before = null; // the last report that came down, while its page is still open
     for (const job of jobs) {
       if (over) { await tell({ type: "job", id: job.id, state: "unsaved", text: over }); continue; }
       await tell({ type: "job", id: job.id, state: "working" });
-      try { await tell({ type: "job", id: job.id, state: "saved", ...await attempt(job, before?.report === job.report && before.date === job.date) }); before = job; }
+      try { await tell({ type: "job", id: job.id, state: "saved", ...await attempt(job, before?.report === job.report && before.date === job.date) }); before = job; failures = 0; }
       catch (e) {
-        before = null;
+        before = null; failures++;
         const known = e instanceof Problem;
         await tell({ type: "job", id: job.id, state: e.state ?? "unsaved", text: known ? e.message : "תקלה לא צפויה: " + e.message });
         if (e.fatal || stopping) over = stopping ? "נעצר לפי בקשתכם." : e.message;
+        else if (failures >= 2) over = "נעצר אחרי שני כישלונות ברצף, כדי לא ללחוץ בבנק לחינם.";
       }
       expected = null;
     }

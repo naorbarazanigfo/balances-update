@@ -357,7 +357,7 @@ def test_each_account(folder, chrome, site, bank):
     bank.click("document.querySelector('[aria-label=\"30/11/2026\"] .rb-day')"); bank.click("document.getElementById('ok')")
     bank.click("document.getElementById('show')"); bank.click("document.getElementById('file')")
     site.wait("taught.balances?.split")
-    bank.js("localStorage.marks = JSON.stringify(['12-601-333333', '12-600-222222']); localStorage.stale = '1'") # left from a visit of the user
+    bank.js("localStorage.marks = JSON.stringify(['12-601-333333', '12-600-222222']); localStorage.stale = '1'; localStorage.strict = '1'") # left from a visit of the user
     site.js("document.getElementById('all-date').value = '2026-11-17'; document.getElementById('all').click()"); site.wait("running"); site.wait("!running", 30)
     assert site.js("rows.map(r => [r.account, r.date])") == [[a, "2026-11-17"] for a in ("600-111111", "600-222222", "601-333333")], [site.js("rows"), site.js(STATUS)]
     site.js("for (const r of rows) r.want.portfolio = false; document.getElementById('run').click()")
