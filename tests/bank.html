@@ -38,7 +38,7 @@ function balances() {
   $("show").onclick = () => { $("data").innerHTML = "טוען"; setTimeout(() => { $("data").innerHTML = table(); wire(); }, 900); };
   function wire() {
     $("export").onclick = () => { $("file").hidden = false; };
-    $("file").onclick = () => { if (location.pathname === "/far") { const a = document.createElement("a"); a.rel = "noreferrer"; a.href = `https://files.example.com/attachment?${account}|${date}`; a.click(); return; } if (location.pathname === "/none") return; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([`${account}|${date}`])); a.download = "report.xls"; document.body.append(a); a.click(); a.remove(); };
+    $("file").onclick = () => { if (location.pathname === "/popup") return void open(`/attachment?${account}|${date}`, "_blank"); if (location.pathname === "/far") { const a = document.createElement("a"); a.rel = "noreferrer"; a.href = `https://files.example.com/attachment?${account}|${date}`; a.click(); return; } if (location.pathname === "/none") return; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([`${account}|${date}`])); a.download = "report.xls"; document.body.append(a); a.click(); a.remove(); };
   }
 }
 function wholeReport() {

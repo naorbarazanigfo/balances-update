@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const make = (tag, props = {}, ...inside) => { const node = Object.assign(document.createElement(tag), props); node.append(...inside); return node; };
 const NAMES = { waiting: "ממתין", working: "בהורדה…", saved: "ירד", unsaved: "לא ירד", check: "לבדיקה" };
 
-let bank = BANKS[0], extension = null, taught = {}, failed = {}, connected = false, running = false, learning = null;
+let bank = BANKS[0], extension = null, taught = {}, failed = {}, connected = false, site = "", running = false, learning = null;
 let rows = [], drawnSide = "";
 const results = new Map(); // what came from the bank, for the combined Excel
 const jobs = new Map(); // job id -> { rows, report, bank, account, date }. One file may serve many rows
@@ -40,7 +40,7 @@ async function refresh() {
   if (!extension || bank.soon) return drawSide();
   const at = bank, answer = await ask("status", { bank: at.id });
   if (at !== bank || answer.error) return;
-  ({ taught, connected, failed = {} } = answer);
+  ({ taught, connected, failed = {}, site = "" } = answer);
   if (answer.teaching !== undefined) learning = answer.teaching;
   drawSide();
 }
@@ -272,7 +272,7 @@ $("excel").addEventListener("click", () => {
 // ---- The side: the bank and teaching
 function drawSide() {
   if (bank.soon) return;
-  $("bank-state").textContent = !extension ? "צריך קודם להתקין את התוסף." : connected ? "יש לשונית פתוחה של הבנק." : "אין לשונית מחוברת. פותחים את הבנק ומתחברים.";
+  $("bank-state").textContent = !extension ? "צריך קודם להתקין את התוסף." : connected ? "יש לשונית פתוחה של הבנק" + (site ? `, בכתובת ${site}.` : ".") : "אין לשונית מחוברת. פותחים את הבנק ומתחברים.";
   $("bank-state").className = extension && !connected ? "warn" : "";
   $("open-bank").disabled = !extension;
   $("open-bank").textContent = connected ? "מעבר לבנק" : "פתיחת הבנק";
@@ -306,6 +306,7 @@ function openTeach(report) {
   $("teach-error").textContent = "";
   $("teach-date").max = isoDay(new Date());
   drawTeach();
+  $("teach-site").textContent = site ? ` עכשיו זו הלשונית בכתובת ${site}, האחרונה שהייתה פתוחה מולכם.` : "";
   $("teach").showModal();
 }
 function drawTeach() {

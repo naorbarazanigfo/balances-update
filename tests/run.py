@@ -12,7 +12,7 @@ OPENSSL = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
 SITE = "https://naorbarazanigfo.github.io/balances-update/"
 BANK = "https://biz2.bankhapoalim.co.il/home"
 args = sys.argv[1:]
-only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "no_file", "whole_report", "calendar", "bank_calendar", "calendar_by_picture", "calendar_by_typing", "unknown_account", "signed_out") else None
+only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "file_in_new_window", "no_file", "whole_report", "calendar", "bank_calendar", "calendar_by_picture", "calendar_by_typing", "unknown_account", "signed_out") else None
 shots = Path(args[0]) if args else None
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -186,6 +186,10 @@ def test_folder(folder, chrome, site, bank):
 
 def test_file_from_elsewhere(folder, chrome, site, bank):
     bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/far"); bank.wait("location.pathname === '/far' && document.readyState === 'complete'")
+    download(folder, site, bank, "balances", "ריכוז יתרות", "document")
+
+def test_file_in_new_window(folder, chrome, site, bank):
+    bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/popup"); bank.wait("location.pathname === '/popup' && document.readyState === 'complete'")
     download(folder, site, bank, "balances", "ריכוז יתרות", "document")
 
 def test_no_file(folder, chrome, site, bank):

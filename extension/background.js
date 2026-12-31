@@ -18,9 +18,11 @@ const key = (bank, report) => `taught:${bank}:${report}`;
 async function tell(message) {
   for (const tab of await chrome.tabs.query({ url: SITE + "*" })) chrome.tabs.sendMessage(tab.id, message).catch(() => {});
 }
-async function bankTab(bank) {
+async function bankTab(bank, start) {
   const tabs = (await chrome.tabs.query({ url: `https://*.${BANKS[bank].host}/*` })).filter(tab => !signedOut(tab.url) && !/^www\./.test(new URL(tab.url).hostname));
-  return tabs.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
+  tabs.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0));
+  // The bank has more than one site, such as the one of the capital market. A report runs where it was taught.
+  return (start && (tabs.find(tab => plain(tab.url) === start) ?? tabs.find(tab => new URL(tab.url).origin === new URL(start).origin))) || tabs[0];
 }
 const front = tabId => chrome.tabs.update(tabId, { active: true }).catch(() => {});
 
@@ -164,9 +166,11 @@ async function toFolder(item, data, siteTab) {
 }
 
 // ---- Downloading
-// Chrome stops a site that brings several files without a press of the user, and asks. It is allowed for the bank only, and only during a run.
-const manyFiles = chrome.contentSettings.automaticDownloads;
-const forbidMany = () => manyFiles.clear({}).catch(() => {});
+// Chrome stops a site that brings several files, or opens a window for a file, without a press of the user.
+// Both are allowed for the bank only, and only during a run.
+const LIMITS = [chrome.contentSettings.automaticDownloads, chrome.contentSettings.popups];
+const forbidMany = () => Promise.all(LIMITS.map(limit => limit.clear({}).catch(() => {})));
+const allowMany = bank => Promise.all(LIMITS.map(limit => limit.set({ primaryPattern: `https://*.${BANKS[bank].host}/*`, setting: "allow" }).catch(() => {})));
 forbidMany(); // if the last run was cut in the middle
 let running = false, stopping = false;
 let expected = null; // { bank, name, id, file }: the file that the last press should bring
@@ -224,6 +228,8 @@ async function runJob(job, tabId, siteTab) {
   const taught = (await chrome.storage.local.get(key(job.bank, job.report)))[key(job.bank, job.report)];
   if (!taught) throw new Problem("הדוח עוד לא נלמד.");
   if (!taught.dated && job.date !== today()) throw new Problem("הדוח נלמד בלי בחירת תאריך, ולכן אפשר להוריד אותו רק להיום.");
+  tabId = (await bankTab(job.bank, taught.start))?.id ?? tabId;
+  await front(tabId);
   const values = { account: taught.whole ? "" : job.account, date: job.date };
   await checkTab(tabId, job.bank);
   if (!await restart(tabId, taught.start)) throw new Problem("הדף של הבנק לא נטען.");
@@ -269,6 +275,8 @@ async function listAccounts(job, tabId) {
   const taught = (await chrome.storage.local.get(key(job.bank, job.report)))[key(job.bank, job.report)];
   if (!taught) throw new Problem("הדוח עוד לא נלמד.");
   const step = firstAccount(taught.steps), values = { account: "", date: job.date };
+  tabId = (await bankTab(job.bank, taught.start))?.id ?? tabId;
+  await front(tabId);
   if (!step.form) throw new Problem(step.do === "type" ? "בלימוד החשבון הוקלד ולא נבחר מרשימה. מלמדים את הדוח שוב ובוחרים את החשבון מהרשימה." : "מלמדים את הדוח שוב, ובוחרים את החשבון מהרשימה.");
   await checkTab(tabId, job.bank);
   if (!await restart(tabId, taught.start)) throw new Problem("הדף של הבנק לא נטען.");
@@ -313,7 +321,7 @@ async function run(jobs, siteTab) {
   running = true; stopping = false;
   (async () => {
     await forbidMany();
-    await manyFiles.set({ primaryPattern: `https://*.${BANKS[jobs[0].bank].host}/*`, setting: "allow" }).catch(() => {});
+    await allowMany(jobs[0].bank);
     await front(tab.id); // Chrome does not draw a hidden tab, and some pages wait for that
     let over = "";
     for (const job of jobs) {
@@ -358,8 +366,8 @@ const FROM_SITE = {
     const all = await chrome.storage.local.get(null), taught = {}, failed = {};
     for (const [name, value] of Object.entries(all)) if (name.startsWith(`failed:${bank}:`)) failed[name.split(":")[2]] = value;
     for (const [name, value] of Object.entries(all)) if (name.startsWith(`taught:${bank}:`)) taught[name.split(":")[2]] = { on: value.on, dated: value.dated, checked: value.whole || value.sees.account, whole: Boolean(value.whole), listed: Boolean(firstAccount(value.steps)?.form), trail: trailOf(value.steps) };
-    const state = await teaching();
-    return { taught, failed, teaching: state ? { bank: state.bank, report: state.report } : null, connected: Boolean(await bankTab(bank)) };
+    const state = await teaching(), tab = await bankTab(bank);
+    return { taught, failed, teaching: state ? { bank: state.bank, report: state.report } : null, connected: Boolean(tab), site: tab ? new URL(tab.url).hostname : "" };
   },
   open: async ({ bank }) => {
     const tab = await bankTab(bank);
