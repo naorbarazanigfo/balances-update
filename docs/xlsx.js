@@ -1,5 +1,6 @@
 "use strict";
 // Makes an Excel file in the browser, so nothing is sent anywhere.
+// Xlsx.read(bytes): the sheets of a file of the bank, as [{ name, lines }], or null when it is not a kind that can be read here.
 // Xlsx.make([{ name, head, lines }]): a cell is text, a number, or { date: "yyyy-mm-dd" }. Returns a Blob.
 const Xlsx = (() => {
   const bytes = text => new TextEncoder().encode(text);
@@ -32,7 +33,7 @@ const Xlsx = (() => {
   function cell(value, at, style = 0) {
     if (value === "" || value == null) return "";
     if (value.date) return `<c r="${at}" s="2"><v>${Date.parse(value.date) / 864e5 + 25569}</v></c>`;
-    if (typeof value === "number") return `<c r="${at}" s="${style || (Number.isInteger(value) && Math.abs(value) < 1000 ? 0 : 3)}"><v>${value}</v></c>`;
+    if (typeof value === "number") return `<c r="${at}" s="${style || (Number.isInteger(value) ? 0 : 3)}"><v>${value}</v></c>`;
     return `<c r="${at}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${safe(value)}</t></is></c>`;
   }
   const shown = value => value?.date ?? String(value ?? "");
@@ -56,5 +57,85 @@ const Xlsx = (() => {
     }
     return zip(files);
   }
-  return { make };
+  async function unzip(file) {
+    const data = new Uint8Array(await file.arrayBuffer()), view = new DataView(data.buffer);
+    let end = data.length - 22;
+    while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+    if (end < 0) throw new Error("Not an xlsx file");
+    const found = {};
+    for (let n = view.getUint16(end + 10, true), at = view.getUint32(end + 16, true); n > 0; n--) {
+      const [size, name, extra, note] = [view.getUint32(at + 20, true), ...[28, 30, 32].map(i => view.getUint16(at + i, true))];
+      const start = view.getUint32(at + 42, true), packed = view.getUint16(at + 10, true);
+      const from = start + 30 + view.getUint16(start + 26, true) + view.getUint16(start + 28, true);
+      found[new TextDecoder().decode(data.subarray(at + 46, at + 46 + name))] = async () => {
+        const part = new Blob([data.subarray(from, from + size)]);
+        return packed ? new Response(part.stream().pipeThrough(new DecompressionStream("deflate-raw"))).text() : part.text();
+      };
+      at += 46 + name + extra + note;
+    }
+    return found;
+  }
+
+  const tags = (node, name) => [...node.getElementsByTagNameNS("*", name)];
+  const isDate = code => /[dmy]/i.test(code.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ""));
+  const dayText = serial => new Date(Math.floor(serial - 25569) * 864e5).toISOString().slice(0, 10).split("-").reverse().join("/");
+  async function readXlsx(data) {
+    const files = await unzip(new Blob([data]));
+    const open = async path => new DOMParser().parseFromString(await files[path](), "application/xml");
+    const book = await open("xl/workbook.xml"), links = tags(await open("xl/_rels/workbook.xml.rels"), "Relationship");
+    const texts = node => tags(node, "t").filter(t => t.parentNode.localName !== "rPh").map(t => t.textContent).join("");
+    const shared = files["xl/sharedStrings.xml"] ? tags(await open("xl/sharedStrings.xml"), "si").map(texts) : [];
+    const styles = files["xl/styles.xml"] ? await open("xl/styles.xml") : null, dates = new Set();
+    if (styles) {
+      const codes = Object.fromEntries(tags(styles, "numFmt").map(f => [f.getAttribute("numFmtId"), f.getAttribute("formatCode") ?? ""]));
+      [...(tags(styles, "cellXfs")[0]?.children ?? [])].forEach((xf, i) => { const id = xf.getAttribute("numFmtId") ?? "0"; if ((+id >= 14 && +id <= 17) || id === "22" || (codes[id] && isDate(codes[id]))) dates.add(String(i)); });
+    }
+    const found = [];
+    for (const sheet of tags(book, "sheet").filter(s => !/hidden/i.test(s.getAttribute("state") ?? ""))) {
+      const id = [...sheet.attributes].find(a => a.localName === "id" && a.prefix).value, target = links.find(r => r.getAttribute("Id") === id).getAttribute("Target");
+      if (/chartsheet/.test(target)) continue;
+      const lines = tags(await open(target.startsWith("/") ? target.slice(1) : "xl/" + target), "row").map(row => {
+        const line = [];
+        for (const c of tags(row, "c")) {
+          const letters = c.getAttribute("r")?.match(/^[A-Z]+/)?.[0];
+          const at = letters ? [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1 : line.length;
+          const type = c.getAttribute("t"), v = tags(c, "v")[0]?.textContent ?? "";
+          line[at] = type === "inlineStr" ? texts(c) : type === "s" ? shared[+v] ?? "" : type === "b" ? (v === "1" ? "כן" : "לא")
+            : type === "e" || v === "" ? "" : type === "str" ? v : dates.has(c.getAttribute("s")) ? dayText(+v) : Number(v);
+        }
+        return Array.from(line, value => value ?? "");
+      });
+      found.push({ name: sheet.getAttribute("name"), lines });
+    }
+    return found;
+  }
+  // Many banks give a page or an XML file with the name of an Excel file
+  function decode(data) {
+    if (data[0] === 0xff && data[1] === 0xfe) return new TextDecoder("utf-16le").decode(data);
+    const start = new TextDecoder("latin1").decode(data.subarray(0, 2000)), named = start.match(/(?:charset|encoding)\s*=\s*["']?([\w-]+)/i)?.[1];
+    try { return new TextDecoder(named ?? "utf-8", { fatal: true }).decode(data); } catch { return new TextDecoder("windows-1255").decode(data); }
+  }
+  const tidy = text => text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
+  function readPage(text) {
+    if (/<(\w+:)?Workbook[\s>]/.test(text)) {
+      const book = new DOMParser().parseFromString(text, "application/xml");
+      return tags(book, "Worksheet").map(sheet => ({ name: sheet.getAttribute("ss:Name") ?? "", lines: tags(sheet, "Row").map(row => {
+        const line = [];
+        for (const c of tags(row, "Cell")) {
+          const at = c.getAttribute("ss:Index"), node = tags(c, "Data")[0], type = node?.getAttribute("ss:Type"), value = node?.textContent ?? "";
+          line[at ? at - 1 : line.length] = type === "Number" && value !== "" ? Number(value) : type === "DateTime" ? value.slice(0, 10).split("-").reverse().join("/") : tidy(value);
+        }
+        return Array.from(line, value => value ?? "");
+      }) }));
+    }
+    if (!/<table[\s>]/i.test(text)) return null;
+    const page = new DOMParser().parseFromString(text, "text/html"); // it is only read: nothing in it runs or loads
+    return [...page.querySelectorAll("table")].filter(t => !t.querySelector("table")).map(t => ({ name: "", lines: [...t.rows].map(row => [...row.cells].flatMap(c => [tidy(c.textContent), ...Array(Math.max(0, Math.min(c.colSpan, 100) - 1)).fill("")])) }));
+  }
+  async function read(data) {
+    if (data[0] === 0x50 && data[1] === 0x4b) return readXlsx(data);
+    if (data[0] === 0xd0 && data[1] === 0xcf) return null; // the old binary Excel
+    return readPage(decode(data));
+  }
+  return { make, read };
 })();

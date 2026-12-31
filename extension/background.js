@@ -52,7 +52,7 @@ let line = Promise.resolve();
 const inTurn = work => (line = line.then(work, work));
 const teaching = async () => (await chrome.storage.session.get("teaching")).teaching;
 
-async function teach({ bank, report, title, account, date }, siteTab) {
+async function teach({ bank, report, title, account, date, whole }, siteTab) {
   if (running) return { error: "קודם מחכים שההורדות יסתיימו." };
   if (await teaching()) return { error: "כבר מלמדים דוח. מסיימים אותו או מבטלים." };
   const tab = await bankTab(bank);
@@ -62,7 +62,7 @@ async function teach({ bank, report, title, account, date }, siteTab) {
   await restart(tab.id, start);
   const now = await chrome.tabs.get(tab.id);
   if (!ofBank(now.url, bank) || signedOut(now.url)) return { error: "הבנק ניתק את החיבור כשהדף נטען מחדש. מתחברים שוב ומנסים מהדף הראשי של הבנק." };
-  await chrome.storage.session.set({ teaching: { bank, report, title, account, date, start, tabId: tab.id, siteTab, steps: [], last: Date.now() } });
+  await chrome.storage.session.set({ teaching: { bank, report, title, account: whole ? "" : account, date, whole: Boolean(whole), start, tabId: tab.id, siteTab, steps: [], last: Date.now() } });
   const files = ["page.js", "recorder.js"];
   await chrome.scripting.unregisterContentScripts().catch(() => {});
   await chrome.scripting.registerContentScripts([{ id: "recorder", matches: [`https://*.${BANKS[bank].host}/*`], js: files, allFrames: true, runAt: "document_start", persistAcrossSessions: false }]);
@@ -104,13 +104,13 @@ const fileTaught = item => inTurn(async () => {
   const { steps } = state, bad = text => endTeaching(state, { error: text });
   const picks = steps.filter(s => s.pick === "account" && !s.inner).length;
   if (!steps.length || !["click", "enter"].includes(steps.at(-1).do)) return bad("הקובץ ירד בלי לחיצה שהתוסף זיהה, ולכן הדוח לא נלמד.");
-  if (!steps.some(s => s.pick === "account" || s.value === "account")) return bad("לא נראתה בחירה של החשבון, ולכן הדוח לא נלמד. צריך לבחור או להקליד את מספר החשבון בתוך הלימוד, גם אם הוא כבר מוצג.");
+  if (!state.whole && !steps.some(s => s.pick === "account" || s.value === "account")) return bad("לא נראתה בחירה של החשבון, ולכן הדוח לא נלמד. צריך לבחור או להקליד את מספר החשבון בתוך הלימוד, גם אם הוא כבר מוצג. אם הקובץ כולל את כל החשבונות יחד, מסמנים את זה בחלון הלימוד.");
   if (picks > 1) return bad("החשבון נלחץ יותר מפעם אחת, ולכן הדוח לא נלמד. כדאי ללמד עם חשבון שונה מזה שמוצג בבנק כרגע.");
   const dated = steps.some(s => s.pick === "date" || s.value === "date");
   const { sees } = steps.at(-1);
   if (!item) return bad("כרום לא דיווח על קובץ שירד מהבנק, ולכן הדוח לא נלמד. זה קורה כשהקובץ נפתח בלשונית או נשמר דרך חלון ההדפסה. מה קרה אצלכם?");
-  await chrome.storage.local.set({ [key(state.bank, state.report)]: { source: sourceOf(item), start: state.start, steps: steps.map(({ sees: _, numbers, ...s }) => s), sees, dated, on: today() } });
-  await endTeaching(state, { ok: true, dated, checked: sees.account, listed: Boolean(firstAccount(steps)?.form) });
+  await chrome.storage.local.set({ [key(state.bank, state.report)]: { source: sourceOf(item), whole: state.whole, start: state.start, steps: steps.map(({ sees: _, numbers, ...s }) => s), sees, dated, on: today() } });
+  await endTeaching(state, { ok: true, dated, checked: state.whole || sees.account, whole: state.whole, listed: Boolean(firstAccount(steps)?.form) });
 });
 chrome.tabs.onRemoved.addListener(tabId => inTurn(async () => {
   const state = await teaching();
@@ -142,10 +142,13 @@ async function bytesOf(item, tabId) {
   for (let at = 0; at < bytes.length; at += 32768) text += String.fromCharCode(...bytes.subarray(at, at + 32768));
   return btoa(text);
 }
-async function toFolder(item, tabId, siteTab) {
+// The content of the file that came down, or null when the same bytes cannot be read again
+async function contentOf(item, tabId) {
+  const data = await bytesOf(item, tabId).catch(() => null);
+  return data && atob(data).length === item.fileSize ? data : null;
+}
+async function toFolder(item, data, siteTab) {
   try {
-    const data = await bytesOf(item, tabId);
-    if (!data || atob(data).length !== item.fileSize) return null;
     const answer = await Promise.race([chrome.tabs.sendMessage(siteTab, { type: "file", id: crypto.randomUUID(), name: item.filename.split(/[\\/]/).pop().replace(/ \(\d+\)(?=\.[^.]*$|$)/, ""), data }), wait(60000)]);
     if (!answer?.name) return null;
     await chrome.downloads.removeFile(item.id).catch(() => {});
@@ -204,7 +207,7 @@ async function runJob(job, tabId, siteTab) {
   const taught = (await chrome.storage.local.get(key(job.bank, job.report)))[key(job.bank, job.report)];
   if (!taught) throw new Problem("הדוח עוד לא נלמד.");
   if (!taught.dated && job.date !== today()) throw new Problem("הדוח נלמד בלי בחירת תאריך, ולכן אפשר להוריד אותו רק להיום.");
-  const values = { account: job.account, date: job.date };
+  const values = { account: taught.whole ? "" : job.account, date: job.date };
   await checkTab(tabId, job.bank);
   if (!await restart(tabId, taught.start)) throw new Problem("הדף של הבנק לא נטען.");
   let tables = [];
@@ -215,7 +218,7 @@ async function runJob(job, tabId, siteTab) {
     if (last) {
       tables = (await inPage(tabId, () => BankPage.tables(), []).catch(() => [])).flatMap(r => r.result);
       const [y, m, d] = job.date.split("-");
-      if (job.folder) await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: "MAIN", func: watchFiles }).catch(() => {});
+      await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: "MAIN", func: watchFiles }).catch(() => {});
       expected = { bank: job.bank, source: taught.source, name: `${FOLDER}/${clean(`${BANKS[job.bank].name} ${job.account} ${job.title} ${d}-${m}-${y}`)}` };
     }
     const [done] = await inPage(tabId, (s, v) => BankPage.act(s, v), [step, values], [frame]).catch(e => { if (last) return [{ result: true }]; throw e; });
@@ -226,8 +229,8 @@ async function runJob(job, tabId, siteTab) {
     if (expected.id != null) {
       const [item] = await chrome.downloads.search({ id: expected.id });
       if (item?.state === "complete") {
-        const kept = job.folder && await toFolder(item, tabId, siteTab);
-        return { file: kept || item.filename.split(/[\\/]/).pop(), outside: Boolean(job.folder && !kept), tables, checked: taught.sees.account };
+        const data = await contentOf(item, tabId), kept = job.folder && data && await toFolder(item, data, siteTab);
+        return { content: /\.(xlsx?|html?|xml)$/i.test(item.filename) ? data : null, file: kept || item.filename.split(/[\\/]/).pop(), outside: Boolean(job.folder && !kept), tables, checked: Boolean(taught.whole || taught.sees.account) };
       }
       if (!item || item.state === "interrupted") throw new Problem("ההורדה נקטעה.");
     } else await checkTab(tabId, job.bank);
@@ -326,7 +329,7 @@ const FROM_SITE = {
   status: async ({ bank }) => {
     const all = await chrome.storage.local.get(null), taught = {}, failed = {};
     for (const [name, value] of Object.entries(all)) if (name.startsWith(`failed:${bank}:`)) failed[name.split(":")[2]] = value;
-    for (const [name, value] of Object.entries(all)) if (name.startsWith(`taught:${bank}:`)) taught[name.split(":")[2]] = { on: value.on, dated: value.dated, checked: value.sees.account, listed: Boolean(firstAccount(value.steps)?.form) };
+    for (const [name, value] of Object.entries(all)) if (name.startsWith(`taught:${bank}:`)) taught[name.split(":")[2]] = { on: value.on, dated: value.dated, checked: value.whole || value.sees.account, whole: Boolean(value.whole), listed: Boolean(firstAccount(value.steps)?.form) };
     const state = await teaching();
     return { taught, failed, teaching: state ? { bank: state.bank, report: state.report } : null, connected: Boolean(await bankTab(bank)) };
   },
@@ -353,7 +356,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     (async () => {
       const state = await teaching();
       if (!state || state.tabId !== sender.tab?.id || !ofBank(url, state.bank)) return null;
-      if (message.type === "teaching?") return { account: state.account, date: state.date, title: state.title };
+      if (message.type === "teaching?") return { account: state.account, date: state.date, title: state.title, whole: state.whole };
       if (message.type === "step") await addStep(message.step);
       else if (message.type === "came") await fileTaught(null);
       else await inTurn(() => endTeaching(state, { error: String(message.text) }));

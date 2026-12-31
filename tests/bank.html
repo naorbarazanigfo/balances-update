@@ -41,7 +41,14 @@ function balances() {
     $("file").onclick = () => { if (location.pathname === "/far") { const a = document.createElement("a"); a.rel = "noreferrer"; a.href = `https://files.example.com/attachment?${account}|${date}`; a.click(); return; } if (location.pathname === "/none") return; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([`${account}|${date}`])); a.download = "report.xls"; document.body.append(a); a.click(); a.remove(); };
   }
 }
-if (inFrame) { document.querySelector("nav").remove(); document.getElementById("pay").remove(); balances(); }
+function wholeReport() {
+  view.innerHTML = `<label>תאריך <input id="day"></label> <button id="show">הצגה</button> <button id="file">Excel</button><p id="asof"></p>`;
+  const $ = id => document.getElementById(id);
+  $("show").onclick = () => { $("asof").textContent = "נכון ל-" + $("day").value; };
+  $("file").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([`<html><meta charset="utf-8"><table><tr><td colspan="3">ריכוז יתרות נכון ל-${$("day").value}</td></tr><tr><th>חשבון</th><th>מטבע</th><th>יתרה</th></tr>${Object.entries(ACCOUNTS).map(([n, sum]) => `<tr><td>${n}</td><td>ILS</td><td>${sum.toLocaleString("en")}.75</td></tr>`).join("")}</table></html>`])); a.download = "all.xls"; a.click(); };
+}
+if (location.pathname === "/whole") wholeReport();
+else if (inFrame) { document.querySelector("nav").remove(); document.getElementById("pay").remove(); balances(); }
 else {
   const route = () => { if (location.hash === "#balances") balances(); else if (location.hash === "#portfolio") view.innerHTML = `<iframe src="/portfolio-frame"></iframe>`; else view.innerHTML = ""; };
   addEventListener("hashchange", route); route();

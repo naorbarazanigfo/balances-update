@@ -3,6 +3,7 @@
 const Combine = (() => {
   // "1,234.50-" and "₪ -1,234.50" are numbers. A long number, or one that starts with 0, is an account or a code.
   function value(text) {
+    if (typeof text !== "string") return text;
     const bare = text.replace(/[₪$€£\s]|ש"ח|ש״ח/g, "").replace(/[−–]/g, "-");
     const m = bare.match(/^([-+]?)(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(-?)$/) ?? bare.match(/^()\((\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\))$/);
     if (!m || (m[1] && m[4]) || (/^0\d/.test(m[2])) || (!m[3] && !m[2].includes(",") && m[2].length > 9)) {
@@ -12,6 +13,19 @@ const Combine = (() => {
     }
     const size = Number(m[2].replaceAll(",", "") + (m[3] ?? ""));
     return m[1] === "-" || m[4] ? -size : size;
+  }
+
+  // A sheet of the bank usually opens with a few lines of details, and then the headings
+  function fromSheets(sheets) {
+    const full = line => line.filter(v => v !== "").length;
+    return sheets.flatMap(({ name, lines }) => {
+      const used = lines.filter(full), most = Math.max(0, ...used.map(full));
+      if (most < 2) return [];
+      const at = used.findIndex(line => full(line) >= Math.max(2, most * .6) && line.filter(v => v !== "").every(v => typeof value(v) === "string"));
+      const before = used.slice(0, Math.max(at, 0)).map(line => line.filter(v => v !== "").join(" ")).join(" · ");
+      const table = { title: (before || name).slice(0, 200), head: at < 0 ? [] : used[at].map(String), lines: used.slice(at + 1) };
+      return table.lines.length ? [table] : [];
+    });
   }
 
   // items: [{ bank, account, date, report, file, tables }]
@@ -39,8 +53,8 @@ const Combine = (() => {
       }
       if (lines.length) made.push({ name: report, head, lines: lines.map(line => Array.from({ length: head.length }, (_, c) => line[c] ?? "")) });
     }
-    made.push({ name: "קבצים", head: [...FIXED, "דוח", "קובץ שירד", "שורות באקסל"], lines: items.map(item => [...fixed(item), item.report, item.file, item.tables.reduce((sum, t) => sum + t.lines.length, 0)]) });
+    made.push({ name: "קבצים", head: [...FIXED, "דוח", "קובץ שירד", "שורות באקסל", "מקור השורות"], lines: items.map(item => [...fixed(item), item.report, item.file, item.tables.reduce((sum, t) => sum + t.lines.length, 0), item.tables.length ? (item.fromFile ? "הקובץ" : "המסך") : ""]) });
     return made;
   }
-  return { sheets, value };
+  return { sheets, value, fromSheets };
 })();

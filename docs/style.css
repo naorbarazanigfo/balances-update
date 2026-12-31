@@ -178,3 +178,4 @@ dialog label input { width:100%; }
 .all { padding:12px 0; border-block:1px solid var(--line); }
 .all input { font:inherit; padding:6px 8px; color:inherit; background:var(--field); border:1px solid var(--field-line); border-radius:min(var(--radius),6px); }
 #folder-name { font-size:14px; color:var(--muted); }
+dialog .whole input { width:18px; height:18px; vertical-align:middle; accent-color:var(--mark); }

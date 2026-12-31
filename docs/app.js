@@ -8,7 +8,9 @@ const NAMES = { waiting: "ממתין", working: "בהורדה…", saved: "יר�
 let bank = BANKS[0], extension = null, taught = {}, failed = {}, connected = false, running = false, learning = null;
 let rows = [], drawnSide = "";
 const results = new Map(); // what came from the bank, for the combined Excel
-const jobs = new Map(); // job id -> { row, report }
+const jobs = new Map(); // job id -> { rows, report, bank, account, date }. One file may serve many rows
+const WHOLE = "כל החשבונות";
+let reading = Promise.resolve(); // files that are now being read into the combined Excel
 
 // ---- The extension
 const asked = new Map();
@@ -23,13 +25,13 @@ window.addEventListener("message", e => {
   if (m.type === "answer") { asked.get(m.id)?.(m); asked.delete(m.id); }
   if (m.type === "job") jobNews(m);
   if (m.type === "file") store(m);
-  if (m.type === "done") finish();
+  if (m.type === "done") reading.then(finish);
   if (m.type === "taught") {
     learning = null;
     const { title } = REPORTS.find(r => r.id === m.report);
     say(m.error ?? `"${title}" נלמד. כדאי לנסות אותו עכשיו עם חשבון אחר, ולבדוק את הקובץ.`
       + (m.dated ? "" : "\nלא נבחר תאריך בלימוד, ולכן אפשר להוריד אותו רק להיום.")
-      + (m.listed ? "" : "\nהחשבון לא נבחר מרשימה, ולכן אי אפשר לטעון את כל החשבונות ביוזר.")
+      + (m.listed || m.whole ? "" : "\nהחשבון לא נבחר מרשימה, ולכן אי אפשר לטעון את כל החשבונות ביוזר.")
       + (m.checked ? "" : "\nהבנק לא הציג את מספר החשבון לפני ההורדה, ולכן כל קובץ יסומן לבדיקה."), Boolean(m.error) || !m.dated || !m.checked);
     refresh();
   }
@@ -126,7 +128,12 @@ $("all").addEventListener("click", async () => {
   if (learning) return say("קודם מסיימים את הלימוד, או מבטלים אותו.", true);
   if (!date || date > isoDay(new Date())) return say("בוחרים תאריך לכל החשבונות, עד היום.", true);
   await refresh();
-  const known = reports().filter(report => taught[report.id]);
+  const known = reports().filter(report => taught[report.id] && !taught[report.id].whole), whole = reports().filter(report => taught[report.id]?.whole);
+  if (!known.length && whole.length) {
+    rows = [{ ...emptyRow(date), want: Object.fromEntries(reports().map(r => [r.id, whole.includes(r)])) }];
+    draw();
+    return say(`${whole.map(r => r.title).join(", ")}: הקובץ כולל את כל החשבונות, ולכן מספיקה שורה אחת עם תאריך. לוחצים "הורדה מהבנק".`);
+  }
   if (!known.length) return say(`קודם מלמדים את: ${reports().map(r => r.title).join(", ")}.`, true);
   if (rows.some(row => row.account) && !confirm("החשבונות שבטבלה יוחלפו בכל החשבונות ביוזר. להמשיך?")) return;
   running = true; draw(); drawSide();
@@ -135,7 +142,7 @@ $("all").addEventListener("click", async () => {
   running = false;
   if (answer.error) { draw(); drawSide(); return say(answer.error, true); }
   const all = [...new Set(known.flatMap(r => answer.lists[r.id].accounts))];
-  rows = all.map(account => ({ ...emptyRow(date), account, want: Object.fromEntries(reports().map(r => [r.id, Boolean(answer.lists[r.id]?.accounts.includes(account))])) }));
+  rows = all.map(account => ({ ...emptyRow(date), account, want: Object.fromEntries(reports().map(r => [r.id, whole.includes(r) || Boolean(answer.lists[r.id]?.accounts.includes(account))])) }));
   draw(); drawSide();
   const unread = Math.max(...known.map(r => answer.lists[r.id].unread)), untaught = reports().filter(r => !taught[r.id]);
   say(`נמצאו ${all.length} חשבונות. בודקים שזה המספר שמופיע בבנק, ולוחצים "הורדה מהבנק".`
@@ -166,14 +173,16 @@ async function store(m) {
 }
 
 // ---- Downloading
+const filled = row => row.account || (row.date && onlyWhole(row));
+const onlyWhole = row => { const wanted = reports().filter(r => row.want[r.id]); return wanted.length > 0 && wanted.every(r => taught[r.id]?.whole); };
 function problem() {
   if (!extension) return "קודם מתקינים את התוסף.";
   if (learning) return "קודם מסיימים את הלימוד, או מבטלים אותו.";
-  const used = rows.filter(row => row.account);
-  if (!used.length) return "צריך למלא לפחות חשבון אחד.";
+  const used = rows.filter(filled);
+  if (!used.length) return "צריך למלא לפחות שורה אחת.";
   for (const row of used) {
     const r = rows.indexOf(row), mark = c => $("body").rows[r].cells[c].firstChild.setAttribute("aria-invalid", "true");
-    if (!goodAccount(row.account)) { mark(1); return `שורה ${r + 1}: מספר החשבון צריך לפחות 5 ספרות. אפשר גם עם סניף, למשל 600-123456.`; }
+    if ((row.account || !onlyWhole(row)) && !goodAccount(row.account)) { mark(1); return `שורה ${r + 1}: מספר החשבון צריך לפחות 5 ספרות. אפשר גם עם סניף, למשל 600-123456.`; }
     if (!row.date) { mark(2); return `שורה ${r + 1}: חסר תאריך.`; }
     if (row.date > isoDay(new Date())) { mark(2); return `שורה ${r + 1}: התאריך עוד לא הגיע.`; }
   }
@@ -190,15 +199,16 @@ $("run").addEventListener("click", async () => {
   const wrong = problem();
   if (wrong) return say(wrong, true);
   jobs.clear();
-  const list = [], seen = new Set();
-  for (const row of rows.filter(x => x.account)) for (const report of reports().filter(x => row.want[x.id])) {
-    const same = [row.account, row.date, report.id].join("|");
-    if (row.state[report.id]?.state === "saved" || seen.has(same)) continue; // only what is still missing
-    seen.add(same);
-    const id = crypto.randomUUID();
-    jobs.set(id, { row, report, bank });
+  const list = [], seen = new Map();
+  for (const row of rows.filter(filled)) for (const report of reports().filter(x => row.want[x.id])) {
+    const account = taught[report.id].whole ? WHOLE : row.account, same = [account, row.date, report.id].join("|");
+    if (row.state[report.id]?.state === "saved") continue; // only what is still missing
     row.state[report.id] = { state: "waiting" };
-    list.push({ id, bank: bank.id, report: report.id, title: report.title, account: row.account, date: row.date, folder: Boolean(folder) });
+    if (seen.has(same)) { seen.get(same).push(row); continue; }
+    const id = crypto.randomUUID(), served = [row];
+    seen.set(same, served);
+    jobs.set(id, { rows: served, report, bank, account, date: row.date });
+    list.push({ id, bank: bank.id, report: report.id, title: report.title, account, date: row.date, folder: Boolean(folder) });
   }
   if (!list.length) return say("הכול כבר ירד. כדי להוריד שוב, משנים את השורה או מנקים את הטבלה.");
   running = true;
@@ -206,7 +216,7 @@ $("run").addEventListener("click", async () => {
   say(`מורידים ${list.length} דוחות. לא נוגעים בלשונית הבנק עד הסוף.`);
   const answer = await ask("run", { jobs: list });
   if (answer.error) {
-    for (const { row, report } of jobs.values()) delete row.state[report.id];
+    for (const job of jobs.values()) for (const row of job.rows) delete row.state[job.report.id];
     running = false; draw(); drawSide();
     say(answer.error, true);
   }
@@ -215,18 +225,23 @@ $("stop").addEventListener("click", () => { ask("stop"); say("עוצרים…");
 function jobNews(m) {
   const job = jobs.get(m.id);
   if (!job) return;
-  const { row, report } = job, sure = m.state !== "saved" || m.checked;
-  row.state[report.id] = { state: sure ? m.state : "check", file: m.file, text: sure ? m.text ?? (m.outside ? `לא הצלחנו להעביר לתיקייה שבחרתם. הקובץ בהורדות של כרום, בתיקייה "דוחות בנקים".` : undefined) : `${m.file}: הבנק לא הציג את מספר החשבון לפני ההורדה. פותחים את הקובץ ובודקים.` };
+  const { report } = job, sure = m.state !== "saved" || m.checked;
+  for (const row of job.rows) row.state[report.id] = { state: sure ? m.state : "check", file: m.file, text: sure ? m.text ?? (m.outside ? `לא הצלחנו להעביר לתיקייה שבחרתם. הקובץ בהורדות של כרום, בתיקייה "דוחות בנקים".` : undefined) : `${m.file}: הבנק לא הציג את מספר החשבון לפני ההורדה. פותחים את הקובץ ובודקים.` };
   if (m.state === "saved") {
-    results.set([job.bank.id, row.account, row.date, report.id].join("|"), { bank: job.bank.name, account: row.account, date: row.date, report: report.title, file: m.file, tables: m.tables ?? [] });
-    drawExcel();
+    reading = reading.then(async () => {
+      // The file itself is better than the screen, which may show only a part
+      const sheets = m.content ? await Xlsx.read(Uint8Array.from(atob(m.content), c => c.charCodeAt(0))).catch(() => null) : null;
+      const inside = Combine.fromSheets(sheets ?? []), fromFile = inside.length > 0;
+      results.set([job.bank.id, job.account, job.date, report.id].join("|"), { bank: job.bank.name, account: job.account, date: job.date, report: report.title, file: m.file, fromFile, tables: fromFile ? inside : m.tables ?? [] });
+      drawExcel();
+    });
   }
-  drawStates(row, rows.indexOf(row));
+  for (const row of job.rows) drawStates(row, rows.indexOf(row));
 }
 async function finish() {
   running = false;
   draw(); refresh();
-  const all = [...jobs.values()].map(({ row, report }) => ({ r: rows.indexOf(row) + 1, report, ...row.state[report.id] }));
+  const all = [...jobs.values()].map(({ rows: served, report }) => ({ r: rows.indexOf(served[0]) + 1, report, ...served[0].state[report.id] }));
   const lines = [`ירדו ${all.filter(j => j.file).length} מתוך ${all.length} דוחות.`];
   for (const j of all) if (j.text) lines.push(`שורה ${j.r}, ${j.report.title}: ${j.text}`);
   const bad = lines.length > 1;
@@ -239,11 +254,12 @@ async function finish() {
 
 // ---- The combined Excel
 function drawExcel() {
-  const items = [...results.values()], none = items.filter(item => !item.tables.length);
+  const items = [...results.values()], none = items.filter(item => !item.tables.length), screen = items.filter(item => item.tables.length && !item.fromFile);
   $("excel").disabled = !items.length;
   $("excel-note").textContent = !items.length ? "אחרי ההורדה אפשר להוריד כאן קובץ אחד עם כל החשבונות: גיליון לכל דוח, ובו שורות לפי חשבון."
-    : `באקסל יש ${items.length} דוחות, לפי הטבלאות שהבנק הציג במסך. הנתונים נשמרים כאן רק עד סגירת הדף.`
-      + (none.length ? ` לא נמצאה טבלה במסך עבור: ${none.map(i => `${i.account} ${i.report}`).join(", ")}. לאלה יש רק את הקובץ של הבנק.` : "");
+    : `באקסל יש ${items.length} דוחות. הנתונים נשמרים כאן רק עד סגירת הדף.`
+      + (screen.length ? ` לא הצלחנו לקרוא את הקובץ, ולכן השורות נלקחו מהמסך של הבנק, ואולי הן חלקיות: ${screen.map(i => `${i.account} ${i.report}`).join(", ")}.` : "")
+      + (none.length ? ` לא נמצאה טבלה בקובץ או במסך עבור: ${none.map(i => `${i.account} ${i.report}`).join(", ")}. לאלה יש רק את הקובץ של הבנק.` : "");
 }
 const book = () => Xlsx.make(Combine.sheets([...results.values()]));
 const excelName = () => `דוחות בנקים ${isoDay(new Date()).split("-").reverse().join("-")}`;
@@ -266,7 +282,7 @@ function drawSide() {
   drawnSide = now;
   $("reports").replaceChildren(...bank.reports.map(report => {
     const known = taught[report.id], now = learning?.bank === bank.id && learning.report === report.id;
-    const text = report.soon ? "בהמשך." : now ? "בלימוד עכשיו, בלשונית הבנק." : !known ? "עוד לא נלמד." : `נלמד ב-${known.on.split("-").reverse().join("/")}.` + (known.dated ? "" : " רק להיום.");
+    const text = report.soon ? "בהמשך." : now ? "בלימוד עכשיו, בלשונית הבנק." : !known ? "עוד לא נלמד." : `נלמד ב-${known.on.split("-").reverse().join("/")}.` + (known.whole ? " כל החשבונות בקובץ אחד." : "") + (known.dated ? "" : " רק להיום.");
     const box = make("div", { className: "report" }, make("b", { textContent: report.title }), make("p", { textContent: text, className: !report.soon && !known && !now ? "warn" : "" }));
     if (report.soon) return box;
     const why = failed[report.id];
@@ -287,16 +303,24 @@ function openTeach(report) {
   $("teach-title").textContent = `לימוד: ${report.title}`;
   $("teach-error").textContent = "";
   $("teach-date").max = isoDay(new Date());
+  drawTeach();
   $("teach").showModal();
 }
+function drawTeach() {
+  const whole = $("teach-whole").checked;
+  $("teach-account-box").hidden = $("teach-pick").hidden = whole;
+  $("teach-account").required = !whole;
+}
+$("teach-whole").addEventListener("change", drawTeach);
 $("teach-cancel").addEventListener("click", () => $("teach").close());
 $("teach").addEventListener("submit", async e => {
   e.preventDefault();
   const account = $("teach-account").value.trim(), date = $("teach-date").value, error = text => { $("teach-error").textContent = text; };
-  if (!goodAccount(account)) return error("מספר החשבון צריך לפחות 5 ספרות. אפשר גם עם סניף, למשל 600-123456.");
+  const whole = $("teach-whole").checked;
+  if (!whole && !goodAccount(account)) return error("מספר החשבון צריך לפחות 5 ספרות. אפשר גם עם סניף, למשל 600-123456.");
   const [start] = $("teach").getElementsByClassName("primary");
   start.disabled = true;
-  const answer = await ask("teach", { bank: bank.id, report: toTeach.id, title: toTeach.title, account, date }, 90000);
+  const answer = await ask("teach", { bank: bank.id, report: toTeach.id, title: toTeach.title, account, date, whole }, 90000);
   start.disabled = false;
   if (answer.error) return error(answer.error);
   learning = { bank: bank.id, report: toTeach.id };

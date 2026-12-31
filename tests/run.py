@@ -12,7 +12,7 @@ OPENSSL = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
 SITE = "https://naorbarazanigfo.github.io/balances-update/"
 BANK = "https://biz2.bankhapoalim.co.il/home"
 args = sys.argv[1:]
-only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "no_file", "unknown_account", "signed_out") else None
+only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "file_from_elsewhere", "no_file", "whole_report", "unknown_account", "signed_out") else None
 shots = Path(args[0]) if args else None
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -130,6 +130,10 @@ def test_menu(folder, chrome, site, bank):
     site.wait(f"{STATUS}.includes('קודם מלמדים')")
     values = site.js("['1,234.50-', '(1,234)', '₪ 5.5', '0123', '1234567890123', '3.2%', '-', ''].map(Combine.value)")
     assert values == [-1234.5, -1234, 5.5, "0123", "1234567890123", "3.2%", "-", ""], values
+    # An Excel file that is read again: numbers, dates and codes stay what they were
+    back = site.js("""(async () => { const blob = Xlsx.make([{ name: 'א', head: ['חשבון', 'יום', 'סכום', 'קוד'], lines: [['600-1', { date: '2025-11-30' }, -1234.5, '012'], ['600-2', { date: '2025-01-02' }, 123456, 'x']] }]);
+      return Combine.sheets([{ bank: 'ב', account: 'ח', date: '2025-01-01', report: 'ד', file: 'f', tables: Combine.fromSheets(await Xlsx.read(new Uint8Array(await blob.arrayBuffer()))) }])[0]; })()""")
+    assert back["head"][4:] == ["חשבון", "יום", "סכום", "קוד"] and [l[4:] for l in back["lines"]] == [["600-1", {"date": "2025-11-30"}, -1234.5, "012"], ["600-2", {"date": "2025-01-02"}, 123456, "x"]], back
     for theme in ("light", "blossom"): site.js(f"Theme.set('{theme}')"); site.shot(theme)
     site.js("document.querySelectorAll('.banks button')[1].click()"); site.shot("leumi")
 
@@ -198,6 +202,22 @@ def test_no_file(folder, chrome, site, bank):
     site.wait("document.querySelector('.report pre')"); site.js("document.querySelector('.report details').open = true"); site.js("document.querySelector('.report').scrollIntoView()"); site.shot("why")
     trail = site.js("document.querySelector('.report pre').textContent")
     assert "חשבון" in trail and "dd/mm/yyyy" in trail and not any(secret in trail for secret in ("222222", "2025", "לקוח")), trail
+
+def test_whole_report(folder, chrome, site, bank):
+    bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/whole"); bank.wait("location.pathname === '/whole' && document.readyState === 'complete'")
+    site.click("document.querySelector('.report button')"); site.click("document.getElementById('teach-whole')"); site.shot("teach")
+    site.js("document.getElementById('teach-date').value = '2025-12-31'"); site.click("document.querySelector('#teach .primary')")
+    site.wait("!document.getElementById('teach').open")
+    bank.type("document.getElementById('day')", "31/12/2025"); bank.click("document.getElementById('show')"); bank.click("document.getElementById('file')")
+    site.wait("taught.balances?.whole && taught.balances.dated")
+    load = "document.getElementById('all-date').value = '2025-11-30'; document.getElementById('all').click()"
+    site.js(load); site.wait(f"{STATUS}.includes('מספיקה שורה אחת')")
+    site.js("rows.push({ ...emptyRow('2025-11-30'), account: '600-111111', want: { balances: true } }); draw(); document.getElementById('run').click()")
+    site.wait("running"); site.wait(f"!running && {STATUS}.includes('ירדו 1 מתוך 1')", 40)
+    files = {p.name: p.read_text("utf-8") for p in (folder / "downloads/דוחות בנקים").iterdir()}
+    assert list(files) == ["פועלים כל החשבונות ריכוז יתרות 30-11-2025.xls"] and "30/11/2025" in files[list(files)[0]], files
+    sheet = site.js("Combine.sheets([...results.values()])")[0]
+    assert sheet["head"][4:] == ["חשבון", "מטבע", "יתרה"] and sheet["lines"][0] == ["פועלים", "כל החשבונות", {"date": "2025-11-30"}, "ריכוז יתרות נכון ל-30/11/2025", "12-600-111111", "ILS", 1000.75] and len(sheet["lines"]) == 3, sheet
 
 def load_all(site):
     site.js("document.getElementById('all-date').value = '2025-11-30'; document.getElementById('all').click()")

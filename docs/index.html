@@ -7,9 +7,9 @@
 <title>Bank Reports</title>
 <link rel="icon" href="data:,">
 <!-- Raise v on every change, so browsers do not mix old and new files -->
-<script src="update.js?v=5"></script>
-<script src="theme.js?v=5"></script>
-<link rel="stylesheet" href="style.css?v=5">
+<script src="update.js?v=6"></script>
+<script src="theme.js?v=6"></script>
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <main>
@@ -86,14 +86,15 @@
   <dialog id="teach" aria-labelledby="teach-title">
     <form>
       <h2 id="teach-title"></h2>
+      <label class="whole"><span><input type="checkbox" id="teach-whole"> הקובץ כולל את כל החשבונות יחד, ולא בוחרים בו חשבון</span></label>
       <p class="note">כותבים חשבון ותאריך לדוגמה. עדיף חשבון שלא מוצג בבנק כרגע, ותאריך שהיום בו גדול מ-12.</p>
       <div class="row">
-        <label>מספר חשבון <input id="teach-account" dir="ltr" inputmode="numeric" autocomplete="off" required></label>
+        <label id="teach-account-box">מספר חשבון <input id="teach-account" dir="ltr" inputmode="numeric" autocomplete="off" required></label>
         <label>תאריך <input id="teach-date" type="date" required></label>
       </div>
       <ol>
         <li>לשונית הבנק תיפתח. מתחילים מהדף שבו היא נמצאת.</li>
-        <li>בוחרים בה את החשבון מתוך הרשימה של הבנק, מקלידים את התאריך ומורידים את הקובץ.</li>
+        <li><span id="teach-pick">בוחרים בה את החשבון מתוך הרשימה של הבנק. </span>מקלידים את התאריך ומורידים <b>אקסל</b>, לא PDF.</li>
         <li>כשהקובץ יורד, הלימוד מסתיים לבד וחוזרים לכאן.</li>
       </ol>
       <p id="teach-error" class="warn" role="alert"></p>
@@ -101,12 +102,12 @@
     </form>
   </dialog>
 </main>
-<script src="version.js?v=5"></script>
-<script src="logo.js?v=5"></script>
-<script src="banks.js?v=5"></script>
-<script src="xlsx.js?v=5"></script>
-<script src="saver.js?v=5"></script>
-<script src="combine.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="version.js?v=6"></script>
+<script src="logo.js?v=6"></script>
+<script src="banks.js?v=6"></script>
+<script src="xlsx.js?v=6"></script>
+<script src="saver.js?v=6"></script>
+<script src="combine.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
