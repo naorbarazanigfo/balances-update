@@ -9,6 +9,8 @@
 <script>
 const ACCOUNTS = { "12-600-111111": 1000, "12-600-222222": 2000, "12-601-333333": 3000 };
 const inFrame = window !== top, view = document.getElementById("view");
+const long = location.pathname === "/long";
+if (long) for (let i = 1; i < 30; i++) ACCOUNTS[`12-700-${500000 + i}`] = 4000 + i;
 let account = "12-600-111111", date = "";
 function table() {
   const base = ACCOUNTS[account];
@@ -22,6 +24,16 @@ function balances() {
   const $ = id => document.getElementById(id);
   $("picker").onclick = () => { $("list").hidden = !$("list").hidden; };
   for (const li of $("list").children) li.onclick = () => { account = li.querySelector("span").textContent; $("picker").textContent = account; $("list").hidden = true; $("data").innerHTML = ""; };
+  if (long) {
+    const names = Object.keys(ACCOUNTS), list = $("list");
+    list.style.cssText = "height:120px;overflow-y:auto;position:relative;margin:0;padding:0";
+    const paint = () => {
+      const from = Math.floor(list.scrollTop / 40);
+      list.innerHTML = `<div style="height:${names.length * 40}px"></div>` + names.slice(from, from + 4).map((a, i) => `<li role="option" style="position:absolute;top:${(from + i) * 40}px"><b>לקוח ${ACCOUNTS[a]}</b> <span>${a}</span></li>`).join("");
+      for (const li of list.querySelectorAll("li")) li.onclick = () => { account = li.querySelector("span").textContent; $("picker").textContent = account; list.hidden = true; $("data").innerHTML = ""; };
+    };
+    list.onscroll = paint; paint();
+  }
   $("day").onchange = () => { date = $("day").value; };
   $("show").onclick = () => { $("data").innerHTML = "טוען"; setTimeout(() => { $("data").innerHTML = table(); wire(); }, 900); };
   function wire() {

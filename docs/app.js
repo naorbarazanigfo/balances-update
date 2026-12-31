@@ -6,7 +6,7 @@ const make = (tag, props = {}, ...inside) => { const node = Object.assign(docume
 const NAMES = { waiting: "ממתין", working: "בהורדה…", saved: "ירד", unsaved: "לא ירד", check: "לבדיקה" };
 
 let bank = BANKS[0], extension = null, taught = {}, connected = false, running = false, learning = null;
-let rows = [];
+let rows = [], drawnSide = "";
 const results = new Map(); // what came from the bank, for the combined Excel
 const jobs = new Map(); // job id -> { row, report }
 
@@ -29,6 +29,7 @@ window.addEventListener("message", e => {
     const { title } = REPORTS.find(r => r.id === m.report);
     say(m.error ?? `"${title}" נלמד. כדאי לנסות אותו עכשיו עם חשבון אחר, ולבדוק את הקובץ.`
       + (m.dated ? "" : "\nלא נבחר תאריך בלימוד, ולכן אפשר להוריד אותו רק להיום.")
+      + (m.listed ? "" : "\nהחשבון לא נבחר מרשימה, ולכן אי אפשר לטעון את כל החשבונות ביוזר.")
       + (m.checked ? "" : "\nהבנק לא הציג את מספר החשבון לפני ההורדה, ולכן כל קובץ יסומן לבדיקה."), Boolean(m.error) || !m.dated || !m.checked);
     refresh();
   }
@@ -82,7 +83,8 @@ function draw() {
     return make("tr", {}, make("th", { className: "num", scope: "row" }, `${r + 1} `, remove), account, date, ...reports().map(report => make("td", { id: `at-${r}-${report.id}` })));
   }));
   rows.forEach(drawStates);
-  $("run").disabled = running;
+  $("run").disabled = $("all").disabled = $("all-date").disabled = running;
+  $("all-date").max = isoDay(new Date());
   drawFolder();
   $("stop").hidden = !running;
   $("add").disabled = $("clear").disabled = running;
@@ -112,6 +114,30 @@ function paste(e, r) {
   });
   draw();
 }
+
+// ---- Every account of the user. They only fill the table, and the user starts the download
+$("all").addEventListener("click", async () => {
+  const date = $("all-date").value;
+  if (!extension) return say("קודם מתקינים את התוסף.", true);
+  if (learning) return say("קודם מסיימים את הלימוד, או מבטלים אותו.", true);
+  if (!date || date > isoDay(new Date())) return say("בוחרים תאריך לכל החשבונות, עד היום.", true);
+  await refresh();
+  const known = reports().filter(report => taught[report.id]);
+  if (!known.length) return say(`קודם מלמדים את: ${reports().map(r => r.title).join(", ")}.`, true);
+  if (rows.some(row => row.account) && !confirm("החשבונות שבטבלה יוחלפו בכל החשבונות ביוזר. להמשיך?")) return;
+  running = true; draw(); drawSide();
+  say("קוראים את רשימת החשבונות בבנק. לא נוגעים בלשונית הבנק.");
+  const answer = await ask("accounts", { bank: bank.id, reports: known.map(r => r.id), date }, 300000);
+  running = false;
+  if (answer.error) { draw(); drawSide(); return say(answer.error, true); }
+  const all = [...new Set(known.flatMap(r => answer.lists[r.id].accounts))];
+  rows = all.map(account => ({ ...emptyRow(date), account, want: Object.fromEntries(reports().map(r => [r.id, Boolean(answer.lists[r.id]?.accounts.includes(account))])) }));
+  draw(); drawSide();
+  const unread = Math.max(...known.map(r => answer.lists[r.id].unread)), untaught = reports().filter(r => !taught[r.id]);
+  say(`נמצאו ${all.length} חשבונות. בודקים שזה המספר שמופיע בבנק, ולוחצים "הורדה מהבנק".`
+    + (unread ? `\nב-${unread} שורות ברשימה של הבנק לא זוהה מספר חשבון, והן לא נכנסו.` : "")
+    + (untaught.length ? `\nעוד לא נלמד, ולכן לא סומן: ${untaught.map(r => r.title).join(", ")}.` : ""), Boolean(unread));
+});
 
 // ---- The folder
 let folder = null;
@@ -230,6 +256,10 @@ function drawSide() {
   $("bank-state").className = extension && !connected ? "warn" : "";
   $("open-bank").disabled = !extension;
   $("open-bank").textContent = connected ? "מעבר לבנק" : "פתיחת הבנק";
+  // Only when something changed: a button that is replaced during a press loses it
+  const now = JSON.stringify([bank.id, taught, learning, running, extension]);
+  if (now === drawnSide) return;
+  drawnSide = now;
   $("reports").replaceChildren(...bank.reports.map(report => {
     const known = taught[report.id], now = learning?.bank === bank.id && learning.report === report.id;
     const text = report.soon ? "בהמשך." : now ? "בלימוד עכשיו, בלשונית הבנק." : !known ? "עוד לא נלמד." : `נלמד ב-${known.on.split("-").reverse().join("/")}.` + (known.dated ? "" : " רק להיום.");

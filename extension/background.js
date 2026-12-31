@@ -45,6 +45,8 @@ async function restart(tabId, url) {
   return ok;
 }
 
+const firstAccount = steps => steps.find(s => s.pick === "account" || s.value === "account");
+
 // ---- Teaching. Kept in the session storage, because Chrome stops this worker while the user looks for the report
 let line = Promise.resolve();
 const inTurn = work => (line = line.then(work, work));
@@ -97,7 +99,7 @@ const fileTaught = () => inTurn(async () => {
   const dated = steps.some(s => s.pick === "date" || s.value === "date");
   const { sees } = steps.at(-1);
   await chrome.storage.local.set({ [key(state.bank, state.report)]: { start: state.start, steps: steps.map(({ sees: _, ...s }) => s), sees, dated, on: today() } });
-  await endTeaching(state, { ok: true, dated, checked: sees.account });
+  await endTeaching(state, { ok: true, dated, checked: sees.account, listed: Boolean(firstAccount(steps)?.form) });
 });
 chrome.tabs.onRemoved.addListener(tabId => inTurn(async () => {
   const state = await teaching();
@@ -223,6 +225,46 @@ async function runJob(job, tabId, siteTab) {
   throw new Problem(expected.id != null ? "ההורדה לא הסתיימה. ייתכן שכרום מחכה לאישור." : "נלחץ כפתור ההורדה, אבל לא התקבל קובץ.", { state: "check" });
 }
 
+// Every account of the user: the taught presses are repeated until the list is open, and then it is only read
+async function listAccounts(job, tabId) {
+  const taught = (await chrome.storage.local.get(key(job.bank, job.report)))[key(job.bank, job.report)];
+  if (!taught) throw new Problem("הדוח עוד לא נלמד.");
+  const step = firstAccount(taught.steps), values = { account: "", date: job.date };
+  if (!step.form) throw new Problem(step.do === "type" ? "בלימוד החשבון הוקלד ולא נבחר מרשימה. מלמדים את הדוח שוב ובוחרים את החשבון מהרשימה." : "מלמדים את הדוח שוב, ובוחרים את החשבון מהרשימה.");
+  await checkTab(tabId, job.bank);
+  if (!await restart(tabId, taught.start)) throw new Problem("הדף של הבנק לא נטען.");
+  for (const before of taught.steps.slice(0, taught.steps.indexOf(step))) {
+    await wait(before.wait);
+    const frame = await locate(tabId, before, values, job.bank);
+    const [done] = await inPage(tabId, (s, v) => BankPage.act(s, v), [before, values], [frame]);
+    if (!done?.result) throw new Problem("הבנק לא קיבל את אחת הבחירות שלפני רשימת החשבונות.");
+  }
+  await wait(step.wait);
+  const until = Date.now() + FIND;
+  let last = "";
+  while (Date.now() < until) {
+    await checkTab(tabId, job.bank);
+    const [found] = await inPage(tabId, s => BankPage.accounts(s, {}), [step]).catch(() => []);
+    // Read until two readings are the same, because the list may still be loading
+    if (found && JSON.stringify(found.result) === last) return found.result;
+    last = JSON.stringify(found?.result);
+    await wait(700);
+  }
+  throw new Problem("רשימת החשבונות לא נמצאה במסך של הבנק. אם הבנק שינה את המסך, מלמדים את הדוח מחדש.");
+}
+async function accountsOf({ bank, reports, date }, siteTab) {
+  const tab = await bankTab(bank);
+  if (!tab) return { error: `לא נמצאה לשונית מחוברת לבנק ${BANKS[bank].name}. פותחים את הבנק, מתחברים וחוזרים לכאן.` };
+  running = true; stopping = false;
+  try {
+    await front(tab.id);
+    const lists = {};
+    for (const report of reports) lists[report] = await listAccounts({ bank, report, date }, tab.id);
+    return { lists };
+  } catch (e) { return { error: e instanceof Problem ? e.message : "תקלה לא צפויה: " + e.message }; }
+  finally { running = false; await front(siteTab); }
+}
+
 async function run(jobs, siteTab) {
   const tab = await bankTab(jobs[0].bank);
   if (!tab) return { error: `לא נמצאה לשונית מחוברת לבנק ${BANKS[jobs[0].bank].name}. פותחים את הבנק, מתחברים וחוזרים לכאן.` };
@@ -273,7 +315,7 @@ const FROM_SITE = {
   },
   status: async ({ bank }) => {
     const all = await chrome.storage.local.get(null), taught = {};
-    for (const [name, value] of Object.entries(all)) if (name.startsWith(`taught:${bank}:`)) taught[name.split(":")[2]] = { on: value.on, dated: value.dated, checked: value.sees.account };
+    for (const [name, value] of Object.entries(all)) if (name.startsWith(`taught:${bank}:`)) taught[name.split(":")[2]] = { on: value.on, dated: value.dated, checked: value.sees.account, listed: Boolean(firstAccount(value.steps)?.form) };
     return { taught, connected: Boolean(await bankTab(bank)) };
   },
   open: async ({ bank }) => {
@@ -284,6 +326,7 @@ const FROM_SITE = {
   teach: (message, tab) => teach(message, tab.id),
   cancel: async () => { const state = await teaching(); if (state) await inTurn(() => endTeaching(state, { error: "הלימוד בוטל." })); return { ok: true }; },
   run: ({ jobs }, tab) => (running ? { error: "כבר מורידים דוחות." } : run(jobs, tab.id)),
+  accounts: (message, tab) => (running ? { error: "כבר מורידים דוחות." } : accountsOf(message, tab.id)),
   stop: () => { stopping = running; return { ok: true }; },
   manage: async () => { await chrome.tabs.create({ url: "chrome://extensions/?id=" + chrome.runtime.id }); return { ok: true }; },
 };

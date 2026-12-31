@@ -12,7 +12,7 @@ OPENSSL = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
 SITE = "https://naorbarazanigfo.github.io/balances-update/"
 BANK = "https://biz2.bankhapoalim.co.il/home"
 args = sys.argv[1:]
-only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "unknown_account", "signed_out") else None
+only = args.pop(0) if args and args[0] in ("menu", "refuse", "balances", "portfolio_in_frame", "folder", "all_accounts", "long_list", "unknown_account", "signed_out") else None
 shots = Path(args[0]) if args else None
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -95,6 +95,7 @@ def fill(site, rows):
     site.js(f"(() => {{ const d = new DataTransfer(); d.setData('text', {json.dumps(chr(10).join(chr(9).join(r) for r in rows))}); document.querySelector('#body input').dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: d, bubbles: true, cancelable: true }})); }})()")
 
 def teach(site, bank, report, doc, account="600-222222", typed="31/12/2025", stop_at=None):
+    site.wait("!learning && [...document.querySelectorAll('.report button')].every(b => !b.disabled && b.textContent !== 'ביטול הלימוד')")
     site.click(f"[...document.querySelectorAll('.report')][{report}].querySelector('button')")
     site.js(f"document.getElementById('teach-account').value = '{account}'; document.getElementById('teach-date').value = '2025-12-31'")
     site.click("document.querySelector('#teach .primary')")
@@ -170,6 +171,29 @@ def test_folder(folder, chrome, site, bank):
     book = [name for name in saved if name.endswith(".xlsx")]
     assert len(book) == 1 and saved == {"פועלים 600-111111 ריכוז יתרות 30-11-2025.xls": "12-600-111111|30/11/2025", "פועלים 333333 ריכוז יתרות 15-10-2025.xls": "12-601-333333|15/10/2025", book[0]: ""}, [saved, site.js(STATUS)]
     assert not [p for p in (folder / "downloads/דוחות בנקים").rglob("*") if p.is_file()], [[p.name for p in (folder / "downloads").rglob("*")], site.js("rows.map(r => r.state.balances)")]
+
+def load_all(site):
+    site.js("document.getElementById('all-date').value = '2025-11-30'; document.getElementById('all').click()")
+    site.wait("running"); site.wait("!running", 40)
+
+def test_all_accounts(folder, chrome, site, bank):
+    teach(site, bank, 0, "document"); site.wait("taught.balances?.listed")
+    load_all(site); site.shot("all")
+    assert site.js("rows.map(r => [r.account, r.date, r.want.balances, r.want.portfolio])") == [[a, "2025-11-30", True, False] for a in ("600-111111", "600-222222", "601-333333")], site.js(STATUS)
+    assert not (folder / "downloads/דוחות בנקים").exists(), "nothing comes down before the user approves"
+    site.js("document.getElementById('run').click()")
+    site.wait("running"); site.wait("!running", 60)
+    files = {p.name: p.read_text() for p in (folder / "downloads/דוחות בנקים").iterdir()}
+    assert files == {f"פועלים {a} ריכוז יתרות 30-11-2025.xls": f"12-{a}|30/11/2025" for a in ("600-111111", "600-222222", "601-333333")}, files
+
+def test_long_list(folder, chrome, site, bank):
+    bank.go("Page.navigate", url="https://biz2.bankhapoalim.co.il/long"); bank.wait("location.pathname === '/long' && document.readyState === 'complete'")
+    teach(site, bank, 0, "document"); site.wait("taught.balances?.listed")
+    load_all(site)
+    assert site.js("rows.map(r => r.account)") == ["600-111111", "600-222222", "601-333333"] + [f"700-{500000 + i}" for i in range(1, 30)], [site.js("rows.map(r => r.account)"), site.js(STATUS)]
+    site.js("rows = rows.slice(-1); draw(); document.getElementById('run').click()") # one that is far down the list
+    site.wait("running"); site.wait("!running", 40)
+    assert [p.read_text() for p in (folder / "downloads/דוחות בנקים").iterdir()] == ["12-700-500029|30/11/2025"], site.js(STATUS)
 
 def test_unknown_account(folder, chrome, site, bank):
     teach(site, bank, 0, "document"); site.wait("taught.balances")

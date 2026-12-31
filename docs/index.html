@@ -7,9 +7,9 @@
 <title>Bank Reports</title>
 <link rel="icon" href="data:,">
 <!-- Raise v on every change, so browsers do not mix old and new files -->
-<script src="update.js?v=1"></script>
-<script src="theme.js?v=1"></script>
-<link rel="stylesheet" href="style.css?v=1">
+<script src="update.js?v=3"></script>
+<script src="theme.js?v=3"></script>
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <main>
@@ -32,7 +32,11 @@
           <button type="button" id="add">+ שורה</button>
           <button type="button" id="clear">ניקוי הטבלה</button>
         </div>
-        <label class="all"><input type="checkbox" id="all" disabled> כל החשבונות ביוזר <span class="note">ייפתח אחרי שהתוסף יכיר את רשימת החשבונות בבנק.</span></label>
+        <div class="row all">
+          <b>כל החשבונות ביוזר</b>
+          <label>לתאריך <input type="date" id="all-date"></label>
+          <button type="button" id="all">טעינת כל החשבונות</button>
+        </div>
         <div class="row">
           <button type="button" id="folder">בחירת תיקייה</button>
           <span id="folder-name"></span>
@@ -68,7 +72,7 @@
           <summary>איך מתקינים</summary>
           <div>
             <ol>
-              <li><a href="balances-update-extension.zip" download>מורידים את התוסף</a> ומחלצים אותו לתיקייה קבועה.</li>
+              <li><a href="balances-update-extension.zip" download>מורידים את התוסף</a> ומחלצים אותו לתיקייה קבועה במחשב שלכם, ולא בתיקיית רשת: מי שיכול לשנות את הקבצים יכול לשנות מה התוסף עושה בבנק.</li>
               <li>פותחים <bdi>chrome://extensions</bdi> ומפעילים "מצב מפתח".</li>
               <li>לוחצים על טעינת פריט unpacked ובוחרים את התיקייה שיש בה <bdi>manifest.json</bdi>.</li>
               <li>חוזרים לכאן ומרעננים את הדף.</li>
@@ -89,7 +93,7 @@
       </div>
       <ol>
         <li>לשונית הבנק תיפתח. מתחילים מהדף שבו היא נמצאת.</li>
-        <li>בוחרים בה את החשבון, מקלידים את התאריך ומורידים את הקובץ.</li>
+        <li>בוחרים בה את החשבון מתוך הרשימה של הבנק, מקלידים את התאריך ומורידים את הקובץ.</li>
         <li>כשהקובץ יורד, הלימוד מסתיים לבד וחוזרים לכאן.</li>
       </ol>
       <p id="teach-error" class="warn" role="alert"></p>
@@ -97,12 +101,12 @@
     </form>
   </dialog>
 </main>
-<script src="version.js?v=1"></script>
-<script src="logo.js?v=1"></script>
-<script src="banks.js?v=1"></script>
-<script src="xlsx.js?v=1"></script>
-<script src="saver.js?v=1"></script>
-<script src="combine.js?v=1"></script>
-<script src="app.js?v=1"></script>
+<script src="version.js?v=3"></script>
+<script src="logo.js?v=3"></script>
+<script src="banks.js?v=3"></script>
+<script src="xlsx.js?v=3"></script>
+<script src="saver.js?v=3"></script>
+<script src="combine.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

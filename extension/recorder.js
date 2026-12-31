@@ -42,7 +42,7 @@
     if (!el) return;
     if (!el.matches("select")) return flush();
     const text = P.tidy(el.selectedOptions[0]?.text), at = P.describe(el), format = P.formatOf(text, date) ?? P.partOf(text, date);
-    if (P.hasAccount(text, account)) return send({ do: "select", at, value: "account" });
+    if (P.hasAccount(text, account)) return send({ do: "select", at, value: "account", form: P.formOf(text, account) });
     if (format === "unclear") return refuse("היום והחודש בתאריך שבחרתם זהים, ואי אפשר לדעת מה נבחר. צריך ללמד עם תאריך אחר.");
     if (format) return send({ do: "select", at, value: "date", format });
     if (P.MONTHS.includes(text) || /^\d{1,4}$/.test(text)) return refuse("נבחר בבנק תאריך שונה מזה שנכתב באתר, ולכן הלימוד נעצר.");
@@ -70,10 +70,10 @@
     if (format) return send({ do: "click", pick: "date", format, tag, role, shape: P.shape(el) });
     if (/^\d{1,2}$/.test(text) || P.MONTHS.includes(text)) return refuse("התאריך נבחר מלוח שנה. צריך להקליד אותו בשדה, כי לוח שנה נראה אחרת בכל חודש.");
     const opens = el.matches("[aria-haspopup],[aria-expanded],[role=combobox]");
-    if (!opens && text.length <= 200 && P.hasAccount(text, account)) return send({ do: "click", pick: "account", tag, role, shape: P.shape(el) });
+    if (!opens && text.length <= 200 && P.hasAccount(text, account)) return send({ do: "click", pick: "account", tag, role, shape: P.shape(el), form: P.formOf(text, account) });
     // A press inside the line of the account: the name of the client, or a small button
     const row = el.closest(P.ROW);
-    if (!opens && row && row !== el && P.hasAccount(P.textOf(row), account)) return send({ do: "click", pick: "account", tag: row.localName, role: P.roleOf(row), shape: P.shape(row), inner: P.path(el, row) });
+    if (!opens && row && row !== el && P.hasAccount(P.textOf(row), account)) return send({ do: "click", pick: "account", tag: row.localName, role: P.roleOf(row), shape: P.shape(row), form: P.formOf(P.textOf(row), account), inner: P.path(el, row) });
     send({ do: "click", at: P.describe(el) });
   }, true);
 

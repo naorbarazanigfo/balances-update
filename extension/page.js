@@ -7,9 +7,28 @@ globalThis.BankPage ??= (() => {
 
   // "600-123456" fits "12-600-123456" and "600 / 123456", but not "1600-1234567"
   function hasAccount(text, account) {
+    if (!account) return false; // while the list of accounts is being read
     const parts = account.match(/\d+/g).map(part => part.replace(/^0+(?=\d)/, ""));
     return new RegExp(`(?<!\\d)0*${parts.join("[^0-9]{0,3}0*")}(?!\\d)`).test(tidy(text));
   }
+  // How the bank writes an account, learned from the one the user picked: the lengths of its parts, and how many of them the user wrote
+  const TOKENS = [/\d+(?: ?[-/] ?\d+)*/g, /\d+(?: ?[-/ ] ?\d+)*/g];
+  const groups = text => text.match(/\d+/g);
+  function formOf(text, account) {
+    for (const [spaced, pattern] of TOKENS.entries()) {
+      const found = (tidy(text).match(pattern) ?? []).filter(token => hasAccount(token, account));
+      if (found.length !== 1) continue;
+      const all = groups(found[0]), typed = groups(account), tail = all.slice(-typed.length);
+      const same = typed.every((part, i) => tail[i]?.replace(/^0+/, "") === part.replace(/^0+/, ""));
+      return { spaced, lengths: all.map(part => part.length), keep: same ? typed.length : all.length };
+    }
+    return undefined;
+  }
+  function readAccount(text, { spaced, lengths, keep }) {
+    const found = new Set((tidy(text).match(TOKENS[spaced]) ?? []).map(groups).filter(all => all.length === lengths.length && all.every((part, i) => part.length === lengths[i])).map(all => all.slice(-keep).join("-")));
+    return found.size === 1 ? [...found][0] : null;
+  }
+
   // The ways to write a date. iso: yyyy-mm-dd
   function written(iso) {
     const [y, mm, dd] = iso.split("-"), d = String(+dd), m = String(+mm), yy = y.slice(2);
@@ -163,7 +182,45 @@ globalThis.BankPage ??= (() => {
     return found.filter(t => t.lines.length && Math.max(...t.lines.map(line => line.length)) > 1);
   }
 
+  // A long list draws only the lines that are in view
+  function scroller(el) {
+    for (let at = up(el); at && at !== document.body; at = up(at)) if (at.scrollHeight > at.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+    return null;
+  }
+  const alike = step => [...all()].filter(el => el.localName === step.tag && roleOf(el) === step.role && visible(el) && shape(el) === step.shape);
+  function further(step) {
+    const box = alike(step).map(scroller).find(Boolean);
+    if (box) box.scrollTop = box.scrollTop + box.clientHeight >= box.scrollHeight - 2 ? 0 : box.scrollTop + box.clientHeight * .8;
+  }
+  // Every account in the list from which the user picked one. unread: lines whose account number was not recognized
+  async function accounts(step, values) {
+    if (here() !== step.frame) return null;
+    const found = new Set(), unread = new Set();
+    const take = texts => { for (const text of texts) { const account = readAccount(text, step.form); if (account) found.add(account); else if (/\d/.test(text)) unread.add(text); } };
+    if (step.do === "select") {
+      const list = find(step, values);
+      if (list.length !== 1) return null;
+      take([...list[0].options].map(option => option.text));
+    } else {
+      const box = alike(step).map(scroller).find(Boolean), pause = () => new Promise(done => setTimeout(done, 250));
+      if (box) { box.scrollTop = 0; await pause(); }
+      for (let i = 0; i < 400; i++) {
+        take(alike(step).map(textOf));
+        if (!box || box.scrollTop + box.clientHeight >= box.scrollHeight - 2) break;
+        box.scrollTop += box.clientHeight * .8;
+        await pause();
+      }
+      if (box) box.scrollTop = 0;
+    }
+    return found.size ? { accounts: [...found], unread: unread.size } : null;
+  }
+
   const here = () => (window === top ? "top" : location.origin + location.pathname);
-  const look = (step, values) => (here() === step.frame ? { count: find(step, values).length, sees: sees(values) } : null);
-  return { tidy, hasAccount, formatOf, partOf, MONTHS, describe, path, shape, textOf, roleOf, target, visible, sees, tables, here, look, act, ROW };
+  function look(step, values) {
+    if (here() !== step.frame) return null;
+    const count = find(step, values).length;
+    if (!count && step.pick === "account") further(step);
+    return { count, sees: sees(values) };
+  }
+  return { tidy, hasAccount, formatOf, partOf, MONTHS, describe, path, shape, textOf, roleOf, target, visible, sees, tables, here, look, act, formOf, accounts, ROW };
 })();
