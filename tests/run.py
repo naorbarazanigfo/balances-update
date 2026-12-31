@@ -195,6 +195,9 @@ def test_no_file(folder, chrome, site, bank):
         time.sleep(.3)
         if site.js("!learning"): reached = True; break
     assert reached and "לא דיווח" in site.js(STATUS), site.js(STATUS)
+    site.wait("document.querySelector('.report pre')"); site.js("document.querySelector('.report details').open = true"); site.js("document.querySelector('.report').scrollIntoView()"); site.shot("why")
+    trail = site.js("document.querySelector('.report pre').textContent")
+    assert "חשבון" in trail and "dd/mm/yyyy" in trail and not any(secret in trail for secret in ("222222", "2025", "לקוח")), trail
 
 def load_all(site):
     site.js("document.getElementById('all-date').value = '2025-11-30'; document.getElementById('all').click()")

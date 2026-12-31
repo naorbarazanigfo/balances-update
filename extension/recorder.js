@@ -12,6 +12,8 @@
   // Nothing that moves money may be repeated by the extension
   const MONEY = /העבר(ה|ות|ת)|תשלום|לתשלום|שלם|קני(י)?ה|מכירה|הפקד(ה|ת)|משיכ(ה|ת)|הלווא(ה|ת)|(^|\s)(בצע|ביצוע)(\s|$)|חתימה|אישור הוראה|מחיקה/;
 
+  // For finding out why teaching failed: only how many digits there were in each number that was pressed, never the digits
+  const lengths = el => (P.textOf(el).match(/\d+/g) ?? []).slice(0, 6).map(part => part.length).join("-");
   const send = step => chrome.runtime.sendMessage({ type: "step", step: { frame: P.here(), sees: P.sees({ account, date }), ...step } }).catch(() => {});
   const refuse = text => { on = false; chrome.runtime.sendMessage({ type: "refuse", text }).catch(() => {}); };
   const digits = text => text.replace(/\D/g, "");
@@ -55,7 +57,7 @@
     if (on) send({ do: "enter", at: P.describe(el) });
   }, true);
   addEventListener("click", e => {
-    const inner = real(e);
+    const inner = real(e), numbers = inner ? lengths(P.target(inner)) : "";
     if (!inner) return;
     flush();
     if (!on) return;
@@ -74,7 +76,7 @@
     // A press inside the line of the account: the name of the client, or a small button
     const row = el.closest(P.ROW);
     if (!opens && row && row !== el && P.hasAccount(P.textOf(row), account)) return send({ do: "click", pick: "account", tag: row.localName, role: P.roleOf(row), shape: P.shape(row), form: P.formOf(P.textOf(row), account), inner: P.path(el, row) });
-    send({ do: "click", at: P.describe(el) });
+    send({ do: "click", at: P.describe(el), numbers });
   }, true);
 
   chrome.runtime.onMessage.addListener(message => { if (message.type === "teaching-over") { on = false; bar?.remove(); globalThis.bankRecorder = false; } });

@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const make = (tag, props = {}, ...inside) => { const node = Object.assign(document.createElement(tag), props); node.append(...inside); return node; };
 const NAMES = { waiting: "ממתין", working: "בהורדה…", saved: "ירד", unsaved: "לא ירד", check: "לבדיקה" };
 
-let bank = BANKS[0], extension = null, taught = {}, connected = false, running = false, learning = null;
+let bank = BANKS[0], extension = null, taught = {}, failed = {}, connected = false, running = false, learning = null;
 let rows = [], drawnSide = "";
 const results = new Map(); // what came from the bank, for the combined Excel
 const jobs = new Map(); // job id -> { row, report }
@@ -38,7 +38,7 @@ async function refresh() {
   if (!extension || bank.soon) return drawSide();
   const at = bank, answer = await ask("status", { bank: at.id });
   if (at !== bank || answer.error) return;
-  ({ taught, connected } = answer);
+  ({ taught, connected, failed = {} } = answer);
   if (answer.teaching !== undefined) learning = answer.teaching;
   drawSide();
 }
@@ -261,7 +261,7 @@ function drawSide() {
   $("open-bank").disabled = !extension;
   $("open-bank").textContent = connected ? "מעבר לבנק" : "פתיחת הבנק";
   // Only when something changed: a button that is replaced during a press loses it
-  const now = JSON.stringify([bank.id, taught, learning, running, extension]);
+  const now = JSON.stringify([bank.id, taught, failed, learning, running, extension]);
   if (now === drawnSide) return;
   drawnSide = now;
   $("reports").replaceChildren(...bank.reports.map(report => {
@@ -269,6 +269,9 @@ function drawSide() {
     const text = report.soon ? "בהמשך." : now ? "בלימוד עכשיו, בלשונית הבנק." : !known ? "עוד לא נלמד." : `נלמד ב-${known.on.split("-").reverse().join("/")}.` + (known.dated ? "" : " רק להיום.");
     const box = make("div", { className: "report" }, make("b", { textContent: report.title }), make("p", { textContent: text, className: !report.soon && !known && !now ? "warn" : "" }));
     if (report.soon) return box;
+    const why = failed[report.id];
+    if (why && !now) box.append(make("p", { className: "warn", textContent: "הלימוד האחרון לא נשמר: " + why.text }),
+      make("details", {}, make("summary", { textContent: "מה התוסף זיהה" }), make("div", {}, make("p", { textContent: "בלי שמות, מספרים וסכומים. אפשר להעתיק ולשלוח לתיקון." }), make("pre", { textContent: `גרסה ${extension}\n` + (why.trail.join("\n") || "שום לחיצה") }))));
     const button = make("button", { type: "button", textContent: now ? "ביטול הלימוד" : known ? "לימוד מחדש" : "לימוד", disabled: !extension || running || Boolean(learning && !now) });
     button.addEventListener("click", () => (now ? ask("cancel") : openTeach(report)));
     box.append(button);

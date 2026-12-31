@@ -70,7 +70,13 @@ async function teach({ bank, report, title, account, date }, siteTab) {
   return { ok: true };
 }
 
+// What was recognized, without names, numbers or texts of the bank, so that the user can send it for a repair
+const trailOf = steps => steps.map((s, i) => [`${i + 1}. ${{ click: "לחיצה", type: "הקלדה", select: "בחירה ברשימה", enter: "Enter" }[s.do]}`, s.pick === "account" || s.value === "account" ? "חשבון" : s.pick === "date" || s.value === "date" ? `תאריך ${s.format}` : "",
+  s.tag ?? s.at?.tag, s.role || s.at?.role, s.numbers && `ספרות ${s.numbers}`, s.frame !== "top" && "במסגרת", s.sees?.account && "החשבון מוצג", s.sees?.date && "התאריך מוצג"].filter(Boolean).join(", "));
 async function endTeaching(state, message) {
+  const failed = `failed:${state.bank}:${state.report}`;
+  if (message.ok) await chrome.storage.local.remove(failed);
+  else await chrome.storage.local.set({ [failed]: { text: message.error, trail: trailOf(state.steps) } });
   await chrome.storage.session.remove("teaching");
   await chrome.scripting.unregisterContentScripts().catch(() => {});
   chrome.tabs.sendMessage(state.tabId, { type: "teaching-over" }).catch(() => {});
@@ -103,7 +109,7 @@ const fileTaught = item => inTurn(async () => {
   const dated = steps.some(s => s.pick === "date" || s.value === "date");
   const { sees } = steps.at(-1);
   if (!item) return bad("כרום לא דיווח על קובץ שירד מהבנק, ולכן הדוח לא נלמד. זה קורה כשהקובץ נפתח בלשונית או נשמר דרך חלון ההדפסה. מה קרה אצלכם?");
-  await chrome.storage.local.set({ [key(state.bank, state.report)]: { source: sourceOf(item), start: state.start, steps: steps.map(({ sees: _, ...s }) => s), sees, dated, on: today() } });
+  await chrome.storage.local.set({ [key(state.bank, state.report)]: { source: sourceOf(item), start: state.start, steps: steps.map(({ sees: _, numbers, ...s }) => s), sees, dated, on: today() } });
   await endTeaching(state, { ok: true, dated, checked: sees.account, listed: Boolean(firstAccount(steps)?.form) });
 });
 chrome.tabs.onRemoved.addListener(tabId => inTurn(async () => {
@@ -318,10 +324,11 @@ const FROM_SITE = {
     return { version: chrome.runtime.getManifest().version, running, teaching: state ? { bank: state.bank, report: state.report } : null };
   },
   status: async ({ bank }) => {
-    const all = await chrome.storage.local.get(null), taught = {};
+    const all = await chrome.storage.local.get(null), taught = {}, failed = {};
+    for (const [name, value] of Object.entries(all)) if (name.startsWith(`failed:${bank}:`)) failed[name.split(":")[2]] = value;
     for (const [name, value] of Object.entries(all)) if (name.startsWith(`taught:${bank}:`)) taught[name.split(":")[2]] = { on: value.on, dated: value.dated, checked: value.sees.account, listed: Boolean(firstAccount(value.steps)?.form) };
     const state = await teaching();
-    return { taught, teaching: state ? { bank: state.bank, report: state.report } : null, connected: Boolean(await bankTab(bank)) };
+    return { taught, failed, teaching: state ? { bank: state.bank, report: state.report } : null, connected: Boolean(await bankTab(bank)) };
   },
   open: async ({ bank }) => {
     const tab = await bankTab(bank);
